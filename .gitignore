@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+.runtime-config.json
+backend/.runtime-config.json
+**/node_modules/
+**/dist/
+*.exe
