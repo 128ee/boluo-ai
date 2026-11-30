@@ -811,19 +811,23 @@ onMounted(async () => {
 .header-left {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
+  line-height: normal;
 }
 
 .header-left h2 {
   margin: 0;
   font-size: 18px;
   font-weight: 600;
+  line-height: 24px;
   color: rgba(0, 0, 0, 0.88);
 }
 
 .header-left span {
   color: rgba(0, 0, 0, 0.45);
   font-size: 12px;
+  line-height: 16px;
 }
 
 .header-right {
