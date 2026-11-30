@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import axios from 'axios'
-import { message } from 'ant-design-vue'
+import message from 'ant-design-vue/es/message'
 
 const props = defineProps({ token: { type: String, required: true } })
 const headers = computed(() => ({ 'X-Admin-Token': props.token }))

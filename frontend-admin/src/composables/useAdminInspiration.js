@@ -49,12 +49,20 @@ export function useAdminInspiration() {
     return data
   }
 
+  async function updateInspirationContent(postID, payload = {}) {
+    const { data } = await axios.put(`/api/admin/inspirations/${postID}/content`, payload, {
+      headers: adminHeaders()
+    })
+    return data
+  }
+
   return {
     getStoredAdminToken,
     saveAdminToken,
     loginAdmin,
     logoutAdmin,
     listAdminInspirations,
-    reviewInspiration
+    reviewInspiration,
+    updateInspirationContent
   }
 }

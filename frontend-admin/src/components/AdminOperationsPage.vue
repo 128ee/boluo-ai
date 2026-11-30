@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { message, Modal } from 'ant-design-vue'
+import message from 'ant-design-vue/es/message'
+import Modal from 'ant-design-vue/es/modal'
 import axios from 'axios'
 
 const props = defineProps({ token: { type: String, required: true }, moduleKey: { type: String, required: true } })
@@ -82,6 +83,27 @@ async function forceFailGeneration(record) {
     }
   })
 }
+async function retryGeneration(record) {
+  Modal.confirm({
+    title: '重新提交生成任务',
+    content: `将按原任务费用 ${record.credits_cost || 0} 钻石重新提交。新任务失败时会自动退款。`,
+    okText: '确认重试',
+    cancelText: '取消',
+    async onOk() {
+      actionLoading.value = `retry-${record.id}`
+      try {
+        const { data } = await axios.post(`/api/admin/generations/${record.id}/retry`, {}, { headers: headers() })
+        message.success(`已创建新任务 ${data.task_id}，扣除 ${data.credits_spent} 钻石`)
+        await load(false)
+        detailOpen.value = false
+      } catch (error) {
+        const data = error.response?.data
+        message.error(data?.task_id ? `${data.error}，重试任务 ID ${data.task_id}` : (data?.error || '重试生成任务失败'))
+        throw error
+      } finally { actionLoading.value = '' }
+    }
+  })
+}
 async function exportAuditLogs() {
   try {
     const { data } = await axios.get('/api/admin/audit-logs/export', {
@@ -109,6 +131,25 @@ async function queryPaymentOrder(record) {
         await load(false)
       } catch (error) {
         message.error(error.response?.data?.error || '查单失败')
+        throw error
+      } finally { actionLoading.value = '' }
+    }
+  })
+}
+async function reconcilePaymentOrders() {
+  Modal.confirm({
+    title: '批量核对待支付订单',
+    content: '将按创建时间检查最多 100 笔待支付订单，已支付订单会自动补发钻石。',
+    okText: '开始对账',
+    cancelText: '取消',
+    async onOk() {
+      actionLoading.value = 'reconcile'
+      try {
+        const { data } = await axios.post('/api/admin/payment-orders/reconcile?limit=100', {}, { headers: headers() })
+        message.success(`对账完成：检查 ${data.checked} 笔，补发 ${data.fulfilled} 笔，失败 ${data.failed} 笔`)
+        await load(false)
+      } catch (error) {
+        message.error(error.response?.data?.error || '批量对账失败')
         throw error
       } finally { actionLoading.value = '' }
     }
@@ -146,6 +187,7 @@ onMounted(() => load(true))
       <a-form-item><a-button type="primary" :loading="loading" @click="load(true)">查询</a-button></a-form-item>
       <a-form-item><a-button :loading="loading" @click="load(false)">刷新</a-button></a-form-item>
       <a-form-item v-if="audit"><a-button :loading="loading" @click="exportAuditLogs">导出 CSV</a-button></a-form-item>
+      <a-form-item v-if="orders"><a-button :loading="actionLoading === 'reconcile'" @click="reconcilePaymentOrders">批量对账</a-button></a-form-item>
     </a-form>
     <a-table :data-source="items" :columns="columns" :loading="loading" :pagination="false" :row-key="row => row.id" :scroll="{ x: 1100 }" size="small">
       <template #bodyCell="{ column, record }">
@@ -153,7 +195,7 @@ onMounted(() => load(true))
         <template v-else-if="column.dataIndex === 'prompt'"><a-tooltip :title="record.prompt"><span class="truncate">{{ record.prompt }}</span></a-tooltip></template>
         <template v-else-if="column.dataIndex === 'error_msg' || column.dataIndex === 'details'"><a-tooltip :title="record[column.dataIndex]"><span class="truncate">{{ record[column.dataIndex] || '-' }}</span></a-tooltip></template>
         <template v-else-if="column.dataIndex === 'status'"><a-tag :color="record.status === 'paid' || record.status === 'success' ? 'success' : record.status === 'failed' ? 'error' : 'default'">{{ record.status }}</a-tag></template>
-        <template v-else-if="column.key === 'actions'"><a-button v-if="orders && record.status === 'pending'" type="link" size="small" :loading="actionLoading === record.order_no" @click="queryPaymentOrder(record)">主动查单</a-button><template v-else-if="!orders && !audit && !credits"><a-button type="link" size="small" @click="viewGeneration(record)">查看详情</a-button><a-button v-if="['generating', 'queued', 'running', 'pending'].includes(record.status)" type="link" danger size="small" :loading="actionLoading === `generation-${record.id}`" @click="forceFailGeneration(record)">结束并退款</a-button></template><span v-else>-</span></template>
+        <template v-else-if="column.key === 'actions'"><a-button v-if="orders && record.status === 'pending'" type="link" size="small" :loading="actionLoading === record.order_no" @click="queryPaymentOrder(record)">主动查单</a-button><template v-else-if="!orders && !audit && !credits"><a-button type="link" size="small" @click="viewGeneration(record)">查看详情</a-button><a-button v-if="['generating', 'queued', 'running', 'pending'].includes(record.status)" type="link" danger size="small" :loading="actionLoading === `generation-${record.id}`" @click="forceFailGeneration(record)">结束并退款</a-button><a-button v-if="['failed', 'expired'].includes(record.status)" type="link" size="small" :loading="actionLoading === `retry-${record.id}`" @click="retryGeneration(record)">重试并扣费</a-button></template><span v-else>-</span></template>
         <template v-else>{{ record[column.dataIndex] ?? '-' }}</template>
       </template>
     </a-table>
@@ -163,6 +205,7 @@ onMounted(() => load(true))
         <template v-if="generationDetail?.generation">
           <a-descriptions bordered size="small" :column="1">
             <a-descriptions-item label="任务 ID">{{ generationDetail.generation.id }}</a-descriptions-item>
+            <a-descriptions-item v-if="generationDetail.generation.retry_of_id" label="重试来源任务">{{ generationDetail.generation.retry_of_id }}</a-descriptions-item>
             <a-descriptions-item label="用户">{{ generationDetail.user?.email || '-' }}（{{ generationDetail.user?.id || '-' }}）</a-descriptions-item>
             <a-descriptions-item label="状态">{{ generationDetail.generation.status }}</a-descriptions-item>
             <a-descriptions-item label="类型">{{ generationDetail.generation.type }}</a-descriptions-item>
@@ -172,6 +215,7 @@ onMounted(() => load(true))
             <a-descriptions-item label="更新时间">{{ formatTime(generationDetail.generation.updated_at) }}</a-descriptions-item>
             <a-descriptions-item label="错误信息">{{ generationDetail.generation.error_msg || '-' }}</a-descriptions-item>
           </a-descriptions>
+          <a-button v-if="['failed', 'expired'].includes(generationDetail.generation.status)" type="primary" :loading="actionLoading === `retry-${generationDetail.generation.id}`" @click="retryGeneration(generationDetail.generation)">按原参数重试并扣费</a-button>
           <h4>提示词</h4><pre class="detail-pre">{{ generationDetail.generation.prompt || '-' }}</pre>
           <h4>参数</h4><pre class="detail-pre">{{ formatJSON(generationDetail.generation.params) }}</pre>
           <h4>产物</h4><pre class="detail-pre">{{ formatJSON(generationDetail.generation.images) }}</pre>

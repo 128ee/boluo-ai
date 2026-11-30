@@ -190,6 +190,7 @@ func CreateGeneration(userID uint64, req CreateGenerationRequest) (*db.Generatio
 
 	gen := db.Generation{
 		UserID:          userID,
+		RetryOfID:       req.RetryOfID,
 		Type:            req.Type,
 		Prompt:          req.Prompt,
 		ReferenceImages: refImagesJSON,

@@ -37,6 +37,7 @@ type RedeemKeyRequest struct {
 // CreateGenerationRequest inserts one generation row.
 type CreateGenerationRequest struct {
 	Type            string                 `json:"type"`
+	RetryOfID       *uint64                `json:"retry_of_id,omitempty"`
 	Prompt          string                 `json:"prompt"`
 	ReferenceImages []string               `json:"reference_images,omitempty"`
 	Params          map[string]interface{} `json:"params,omitempty"`

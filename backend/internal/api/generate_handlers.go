@@ -20,12 +20,14 @@ import (
 
 // updateGenerationFailed 更新生成记录为失败状态并退还钻石
 func updateGenerationFailed(genID uint64, errMsg string, credits int, userID uint64) {
-	db.DB.Model(&db.Generation{}).Where("id = ?", genID).Updates(map[string]interface{}{
+	result := db.DB.Model(&db.Generation{}).Where("id = ? AND status NOT IN ?", genID, []string{"success", "failed", "expired"}).Updates(map[string]interface{}{
 		"status":     "failed",
 		"error_msg":  errMsg,
 		"updated_at": time.Now(),
 	})
-	refundCredits(userID, credits, "generate-failed")
+	if result.Error == nil && result.RowsAffected > 0 {
+		refundCredits(userID, credits, "generate-failed-"+strconv.FormatUint(genID, 10))
+	}
 }
 
 // downloadImageAsBase64 从 URL 下载图片并转为 base64
@@ -160,6 +162,9 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		"mode":        mode,
 		"aspectRatio": aspectRatio,
 		"imageSize":   imageSize,
+	}
+	if req.Mask != "" {
+		params["mask"] = req.Mask
 	}
 	genReq := CreateGenerationRequest{
 		Type:            "image",
@@ -408,6 +413,12 @@ func handleUnifiedVideoGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		"ratio":         ratio,
 		"duration":      duration,
 		"generateAudio": generateAudio,
+	}
+	if firstFrame != "" {
+		params["first_frame"] = firstFrame
+	}
+	if lastFrame != "" {
+		params["last_frame"] = lastFrame
 	}
 	genReq := CreateGenerationRequest{
 		Type:            "video",

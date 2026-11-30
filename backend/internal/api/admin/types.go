@@ -5,6 +5,12 @@ type reviewInspirationRequest struct {
 	Note   string `json:"note" binding:"max=1000"`
 }
 
+type updateInspirationContentRequest struct {
+	Title       string `json:"title" binding:"max=200"`
+	Description string `json:"description" binding:"max=1000"`
+	Status      string `json:"status" binding:"required,oneof=published hidden"`
+}
+
 type authorResponse struct {
 	UserID   uint64 `json:"user_id"`
 	Nickname string `json:"nickname"`
@@ -16,11 +22,13 @@ type inspirationResponse struct {
 	ShareID          string         `json:"share_id"`
 	Type             string         `json:"type"`
 	Title            string         `json:"title"`
+	Description      string         `json:"description"`
 	Prompt           string         `json:"prompt"`
 	Images           []string       `json:"images"`
 	VideoURL         string         `json:"video_url"`
 	CoverURL         string         `json:"cover_url"`
 	ReviewStatus     string         `json:"review_status"`
+	Status           string         `json:"status"`
 	ReviewedBySource string         `json:"reviewed_by_source,omitempty"`
 	ReviewedByID     string         `json:"reviewed_by_id,omitempty"`
 	ReviewedAt       int64          `json:"reviewed_at,omitempty"`

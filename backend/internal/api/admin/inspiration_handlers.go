@@ -178,11 +178,13 @@ func buildInspirationResponse(post db.InspirationPost, author db.User) inspirati
 		ShareID:          post.ShareID,
 		Type:             post.Type,
 		Title:            post.Title,
+		Description:      post.Description,
 		Prompt:           post.Prompt,
 		Images:           images,
 		VideoURL:         videoURL,
 		CoverURL:         coverURL,
 		ReviewStatus:     post.ReviewStatus,
+		Status:           post.Status,
 		ReviewedBySource: post.ReviewedBySource,
 		ReviewedByID:     post.ReviewedByID,
 		ReviewedAt:       reviewedAtUnix,
@@ -198,6 +200,12 @@ func buildInspirationResponse(post db.InspirationPost, author db.User) inspirati
 // ListInspirations lists inspiration posts for moderation and audit.
 func ListInspirations(c *gin.Context) {
 	limit, offset := parseListPagination(c)
+
+	visibility := strings.ToLower(strings.TrimSpace(c.DefaultQuery("visibility", "published")))
+	if visibility != "all" && visibility != "published" && visibility != "hidden" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid visibility"})
+		return
+	}
 
 	reviewStatus := strings.ToLower(strings.TrimSpace(c.DefaultQuery("review_status", "pending")))
 	if reviewStatus == "" {
@@ -234,7 +242,10 @@ func ListInspirations(c *gin.Context) {
 
 	keyword := strings.TrimSpace(c.Query("q"))
 
-	query := db.DB.Model(&db.InspirationPost{}).Where("inspiration_posts.status = ?", "published")
+	query := db.DB.Model(&db.InspirationPost{})
+	if visibility != "all" {
+		query = query.Where("inspiration_posts.status = ?", visibility)
+	}
 	if reviewStatus != "all" {
 		query = query.Where("inspiration_posts.review_status = ?", reviewStatus)
 	}
@@ -307,7 +318,61 @@ func ListInspirations(c *gin.Context) {
 		"limit":         limit,
 		"offset":        offset,
 		"review_status": reviewStatus,
+		"visibility":    visibility,
 	})
+}
+
+// UpdateInspirationContent lets operators edit public copy and control visibility.
+func UpdateInspirationContent(c *gin.Context) {
+	postID, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid post id"})
+		return
+	}
+
+	var req updateInspirationContentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request: " + err.Error()})
+		return
+	}
+
+	title := strings.TrimSpace(req.Title)
+	description := strings.TrimSpace(req.Description)
+	var post db.InspirationPost
+	if err := db.DB.First(&post, postID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "post not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load post"})
+		return
+	}
+
+	previousStatus := post.Status
+	titleUpdated := post.Title != title
+	descriptionUpdated := post.Description != description
+	if err := db.DB.Model(&post).Updates(map[string]interface{}{
+		"title":       title,
+		"description": description,
+		"status":      req.Status,
+		"updated_at":  time.Now(),
+	}).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update post"})
+		return
+	}
+	if err := db.DB.First(&post, postID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to reload post"})
+		return
+	}
+
+	details := fmt.Sprintf("visibility=%s->%s title_updated=%t description_updated=%t", previousStatus, post.Status, titleUpdated, descriptionUpdated)
+	recordAdminAction(c, "inspiration.content.update", "inspiration", strconv.FormatUint(postID, 10), details)
+
+	var author db.User
+	if err := db.DB.Select("id", "nickname", "avatar").First(&author, post.UserID).Error; err != nil {
+		author = db.User{ID: post.UserID, Nickname: "Creator"}
+	}
+	c.JSON(http.StatusOK, gin.H{"item": buildInspirationResponse(post, author)})
 }
 
 // ReviewInspiration updates review status for an inspiration post.

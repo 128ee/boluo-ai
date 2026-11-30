@@ -1,7 +1,7 @@
 <script setup>
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, h, onMounted, ref } from 'vue'
 import axios from 'axios'
-import { message } from 'ant-design-vue'
+import message from 'ant-design-vue/es/message'
 import {
   UserOutlined,
   FileSearchOutlined,
@@ -14,16 +14,18 @@ import {
   HistoryOutlined,
   WalletOutlined,
   TeamOutlined,
-  AppstoreOutlined
+  AppstoreOutlined,
+  EditOutlined
 } from '@ant-design/icons-vue'
 import { useAdminInspiration } from '../composables/useAdminInspiration'
-import AdminSettingsPage from './AdminSettingsPage.vue'
-import AdminUsersPage from './AdminUsersPage.vue'
-import AdminOperationsPage from './AdminOperationsPage.vue'
-import AdminDashboardPage from './AdminDashboardPage.vue'
-import AdminManagementPage from './AdminManagementPage.vue'
-import AdminAccountsPage from './AdminAccountsPage.vue'
-import AdminModelsPage from './AdminModelsPage.vue'
+
+const AdminSettingsPage = defineAsyncComponent(() => import('./AdminSettingsPage.vue'))
+const AdminUsersPage = defineAsyncComponent(() => import('./AdminUsersPage.vue'))
+const AdminOperationsPage = defineAsyncComponent(() => import('./AdminOperationsPage.vue'))
+const AdminDashboardPage = defineAsyncComponent(() => import('./AdminDashboardPage.vue'))
+const AdminManagementPage = defineAsyncComponent(() => import('./AdminManagementPage.vue'))
+const AdminAccountsPage = defineAsyncComponent(() => import('./AdminAccountsPage.vue'))
+const AdminModelsPage = defineAsyncComponent(() => import('./AdminModelsPage.vue'))
 
 const {
   getStoredAdminToken,
@@ -31,7 +33,8 @@ const {
   loginAdmin,
   logoutAdmin,
   listAdminInspirations,
-  reviewInspiration
+  reviewInspiration,
+  updateInspirationContent
 } = useAdminInspiration()
 
 const adminToken = ref(getStoredAdminToken())
@@ -54,9 +57,15 @@ const userID = ref('')
 const keyword = ref('')
 const startDate = ref('')
 const endDate = ref('')
+const visibility = ref('all')
+const contentEditorOpen = ref(false)
+const contentEditorSaving = ref(false)
+const editingContent = ref(null)
+const contentForm = ref({ title: '', description: '', status: 'published' })
 
 const baseModuleMenuItems = [
   { key: 'inspiration_review', icon: () => h(FileSearchOutlined), label: '灵感内容审核' },
+  { key: 'content_management', icon: () => h(EditOutlined), label: '运营内容' },
   { key: 'dashboard', icon: () => h(HistoryOutlined), label: '运营总览' },
   { key: 'user_list', icon: () => h(UserOutlined), label: '用户列表' },
   { key: 'generation_list', icon: () => h(CameraOutlined), label: '生成列表' },
@@ -100,6 +109,7 @@ const rejectedCountInPage = computed(() => items.value.filter((item) => item.rev
 
 const moduleTitle = computed(() => {
   if (activeModule.value === 'dashboard') return '运营总览'
+  if (activeModule.value === 'content_management') return '运营内容'
   if (activeModule.value === 'user_list') return '用户列表'
   if (activeModule.value === 'generation_list') return '生成列表'
   if (activeModule.value === 'auth_settings') return '注册与登录'
@@ -119,6 +129,7 @@ const moduleTitle = computed(() => {
 
 const moduleSubTitle = computed(() => {
   if (activeModule.value === 'dashboard') return '用户、任务与支付收入概览'
+  if (activeModule.value === 'content_management') return '编辑公开内容信息并管理上下架状态'
   if (activeModule.value === 'user_list') return '账号、状态与权限管理模块'
   if (activeModule.value === 'generation_list') return '任务、产物和状态追踪模块'
   if (activeModule.value === 'auth_settings') return '注册开关、登录方式与邀请奖励'
@@ -241,6 +252,7 @@ const fetchList = async (resetPage = false) => {
       limit: pageSize.value,
       offset,
       review_status: reviewStatus.value,
+      visibility: activeModule.value === 'content_management' ? visibility.value : 'published',
       user_id: userID.value.trim(),
       q: keyword.value.trim(),
       start_date: startDate.value,
@@ -266,11 +278,12 @@ const onSearch = async () => {
 }
 
 const onReset = async () => {
-  reviewStatus.value = 'pending'
+  reviewStatus.value = activeModule.value === 'content_management' ? 'approved' : 'pending'
   userID.value = ''
   keyword.value = ''
   startDate.value = ''
   endDate.value = ''
+  visibility.value = 'all'
   await fetchList(true)
 }
 
@@ -281,13 +294,65 @@ const onPageChange = async (nextPage) => {
 
 const onModuleSelect = async ({ key }) => {
   activeModule.value = String(key)
-  if (activeModule.value === 'inspiration_review' && hasAdminToken.value) {
+  if (activeModule.value === 'content_management') reviewStatus.value = 'approved'
+  if (activeModule.value === 'inspiration_review') reviewStatus.value = 'pending'
+  if (['inspiration_review', 'content_management'].includes(activeModule.value) && hasAdminToken.value) {
     await fetchList(true)
   }
 }
 
 const refreshCurrent = async () => {
-  if (activeModule.value === 'inspiration_review') await fetchList(false)
+  if (['inspiration_review', 'content_management'].includes(activeModule.value)) await fetchList(false)
+}
+
+const openContentEditor = (item) => {
+  editingContent.value = item
+  contentForm.value = {
+    title: item.title || '',
+    description: item.description || '',
+    status: item.status || 'published'
+  }
+  contentEditorOpen.value = true
+}
+
+const saveContent = async () => {
+  if (!editingContent.value) return
+  contentEditorSaving.value = true
+  try {
+    await updateInspirationContent(editingContent.value.id, contentForm.value)
+    contentEditorOpen.value = false
+    await fetchList(false)
+    message.success('内容已更新')
+  } catch (error) {
+    if (isAuthError(error)) {
+      logout(false)
+      message.error('登录已失效，请重新输入 Token')
+      return
+    }
+    message.error(extractError(error, '更新内容失败'))
+  } finally {
+    contentEditorSaving.value = false
+  }
+}
+
+const toggleVisibility = async (item) => {
+  const status = item.status === 'hidden' ? 'published' : 'hidden'
+  try {
+    await updateInspirationContent(item.id, {
+      title: item.title,
+      description: item.description || '',
+      status
+    })
+    await fetchList(false)
+    message.success(status === 'published' ? '内容已恢复展示' : '内容已下架')
+  } catch (error) {
+    if (isAuthError(error)) {
+      logout(false)
+      message.error('登录已失效，请重新输入 Token')
+      return
+    }
+    message.error(extractError(error, '更新上下架状态失败'))
+  }
 }
 
 const doReview = async (item, action) => {
@@ -328,7 +393,7 @@ const columns = [
   { title: '作者', dataIndex: 'author', width: 180 },
   { title: '状态', dataIndex: 'review_status', width: 120 },
   { title: '发布时间', dataIndex: 'published_at', width: 190 },
-  { title: '操作', dataIndex: 'actions', width: 180 }
+  { title: '操作', dataIndex: 'actions', width: 230 }
 ]
 
 onMounted(async () => {
@@ -432,7 +497,7 @@ onMounted(async () => {
         <AdminOperationsPage v-if="['generation_list', 'payment_orders', 'credit_transactions', 'audit_logs'].includes(activeModule)" :token="adminToken" :module-key="activeModule" />
         <AdminManagementPage v-if="['licenses', 'notifications', 'api_logs'].includes(activeModule)" :token="adminToken" :module-key="activeModule" />
         <AdminAccountsPage v-if="activeModule === 'admin_accounts' && currentAdmin?.role === 'owner'" :token="adminToken" />
-        <template v-if="activeModule === 'inspiration_review'">
+        <template v-if="['inspiration_review', 'content_management'].includes(activeModule)">
           <a-row :gutter="16" class="mb16">
             <a-col :xs="24" :sm="12" :md="6">
               <a-card class="stat-card" size="small">
@@ -464,6 +529,17 @@ onMounted(async () => {
             <a-form layout="inline">
               <a-form-item label="审核状态">
                 <a-select v-model:value="reviewStatus" style="width: 130px" :options="reviewStatusOptions" />
+              </a-form-item>
+              <a-form-item v-if="activeModule === 'content_management'" label="展示状态">
+                <a-select
+                  v-model:value="visibility"
+                  style="width: 130px"
+                  :options="[
+                    { label: '全部', value: 'all' },
+                    { label: '已上架', value: 'published' },
+                    { label: '已下架', value: 'hidden' }
+                  ]"
+                />
               </a-form-item>
               <a-form-item label="用户 ID">
                 <a-input v-model:value="userID" allow-clear style="width: 140px" />
@@ -523,15 +599,25 @@ onMounted(async () => {
                   </div>
                 </template>
                 <template v-else-if="column.dataIndex === 'review_status'">
-                  <a-tag :color="statusColor(record.review_status)">
-                    {{ statusText(record.review_status) }}
-                  </a-tag>
+                  <div class="status-cell">
+                    <a-tag :color="statusColor(record.review_status)">{{ statusText(record.review_status) }}</a-tag>
+                    <a-tag v-if="activeModule === 'content_management'" :color="record.status === 'hidden' ? 'default' : 'success'">
+                      {{ record.status === 'hidden' ? '已下架' : '已上架' }}
+                    </a-tag>
+                  </div>
                 </template>
                 <template v-else-if="column.dataIndex === 'published_at'">
                   {{ formatTime(record.published_at) }}
                 </template>
                 <template v-else-if="column.dataIndex === 'actions'">
                   <div class="action-cell">
+                    <template v-if="activeModule === 'content_management'">
+                      <a-button type="primary" size="small" @click="openContentEditor(record)">编辑</a-button>
+                      <a-button size="small" @click="toggleVisibility(record)">
+                        {{ record.status === 'hidden' ? '恢复' : '下架' }}
+                      </a-button>
+                    </template>
+                    <template v-else>
                     <a-button
                       type="primary"
                       size="small"
@@ -552,6 +638,7 @@ onMounted(async () => {
                     >
                       驳回
                     </a-button>
+                    </template>
                   </div>
                 </template>
               </template>
@@ -567,6 +654,30 @@ onMounted(async () => {
             </div>
           </a-card>
         </template>
+
+        <a-modal
+          v-model:open="contentEditorOpen"
+          title="编辑运营内容"
+          ok-text="保存"
+          cancel-text="取消"
+          :confirm-loading="contentEditorSaving"
+          @ok="saveContent"
+        >
+          <a-form layout="vertical">
+            <a-form-item label="标题">
+              <a-input v-model:value="contentForm.title" :maxlength="200" show-count />
+            </a-form-item>
+            <a-form-item label="描述">
+              <a-textarea v-model:value="contentForm.description" :maxlength="1000" :rows="5" show-count />
+            </a-form-item>
+            <a-form-item label="展示状态" required>
+              <a-radio-group v-model:value="contentForm.status">
+                <a-radio value="published">上架</a-radio>
+                <a-radio value="hidden">下架</a-radio>
+              </a-radio-group>
+            </a-form-item>
+          </a-form>
+        </a-modal>
 
       </a-layout-content>
     </a-layout>
@@ -794,6 +905,12 @@ onMounted(async () => {
 .action-cell {
   display: flex;
   gap: 8px;
+}
+
+.status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .table-pagination {

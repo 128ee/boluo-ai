@@ -88,6 +88,7 @@ func AuthorizationMiddleware() gin.HandlerFunc {
 					!strings.Contains(path, "/users/:id/credits") &&
 					!strings.Contains(path, "/licenses") &&
 					!strings.Contains(path, "/payment-orders/:orderNo/query") &&
+					!strings.Contains(path, "/payment-orders/reconcile") &&
 					!strings.Contains(path, "/test-integration")
 			}
 		case "viewer":

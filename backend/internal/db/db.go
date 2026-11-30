@@ -171,6 +171,7 @@ type ImageTemplate struct {
 // Generation is the canonical private generation history.
 type Generation struct {
 	ID              uint64    `gorm:"primaryKey;comment:Generation ID" json:"id"`
+	RetryOfID       *uint64   `gorm:"type:bigint unsigned;index;comment:Generation retried from" json:"retry_of_id,omitempty"`
 	UserID          uint64    `gorm:"type:bigint;index;not null;comment:User ID" json:"user_id"`
 	Type            string    `gorm:"type:varchar(20);not null;default:'image';index;comment:Generation type" json:"type"`
 	Prompt          string    `gorm:"type:longtext;not null;comment:Prompt" json:"prompt"`
@@ -216,16 +217,16 @@ type AdminAuditLog struct {
 }
 
 type AdminUser struct {
-	ID              uint64    `gorm:"primaryKey" json:"id"`
-	Username        string    `gorm:"type:varchar(80);uniqueIndex;not null" json:"username"`
-	PasswordHash    string    `gorm:"type:varchar(255);not null" json:"-"`
-	Role            string    `gorm:"type:varchar(30);not null;default:'owner'" json:"role"`
-	Status          string    `gorm:"type:varchar(20);not null;default:'active';index" json:"status"`
-	FailedLoginCount int      `gorm:"not null;default:0" json:"-"`
-	LockedUntil     *time.Time `gorm:"type:datetime" json:"-"`
-	LastLoginAt     *time.Time `gorm:"type:datetime" json:"last_login_at"`
-	CreatedAt       time.Time `gorm:"type:datetime" json:"created_at"`
-	UpdatedAt       time.Time `gorm:"type:datetime" json:"updated_at"`
+	ID               uint64     `gorm:"primaryKey" json:"id"`
+	Username         string     `gorm:"type:varchar(80);uniqueIndex;not null" json:"username"`
+	PasswordHash     string     `gorm:"type:varchar(255);not null" json:"-"`
+	Role             string     `gorm:"type:varchar(30);not null;default:'owner'" json:"role"`
+	Status           string     `gorm:"type:varchar(20);not null;default:'active';index" json:"status"`
+	FailedLoginCount int        `gorm:"not null;default:0" json:"-"`
+	LockedUntil      *time.Time `gorm:"type:datetime" json:"-"`
+	LastLoginAt      *time.Time `gorm:"type:datetime" json:"last_login_at"`
+	CreatedAt        time.Time  `gorm:"type:datetime" json:"created_at"`
+	UpdatedAt        time.Time  `gorm:"type:datetime" json:"updated_at"`
 }
 
 type AdminSession struct {

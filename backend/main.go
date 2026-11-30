@@ -182,7 +182,9 @@ func main() {
 			adminGroup.GET("/generations", adminapi.ListGenerations)
 			adminGroup.GET("/generations/:id", adminapi.GetGeneration)
 			adminGroup.POST("/generations/:id/fail", adminapi.ForceFailGeneration)
+			adminGroup.POST("/generations/:id/retry", adminapi.RetryGeneration)
 			adminGroup.GET("/payment-orders", adminapi.ListPaymentOrders)
+			adminGroup.POST("/payment-orders/reconcile", adminapi.ReconcilePaymentOrders)
 			adminGroup.POST("/payment-orders/:orderNo/query", adminapi.QueryPaymentOrder)
 			adminGroup.GET("/audit-logs", adminapi.ListAuditLogs)
 			adminGroup.GET("/audit-logs/export", adminapi.ExportAuditLogs)
@@ -194,6 +196,7 @@ func main() {
 			adminGroup.GET("/api-logs", adminapi.ListAPILogs)
 			adminGroup.GET("/inspirations", adminapi.ListInspirations)
 			adminGroup.POST("/inspirations/:id/review", adminapi.ReviewInspiration)
+			adminGroup.PUT("/inspirations/:id/content", adminapi.UpdateInspirationContent)
 		}
 	}
 

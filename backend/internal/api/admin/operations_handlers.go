@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -229,6 +230,47 @@ func QueryPaymentOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true, "fulfilled": fulfilled, "status": order.Status})
 }
 
+// ReconcilePaymentOrders checks a bounded batch of pending orders with the
+// configured payment provider and fulfills orders that are already paid.
+func ReconcilePaymentOrders(c *gin.Context) {
+	limit := 50
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "对账数量无效"})
+			return
+		}
+		if parsed < limit {
+			limit = parsed
+		}
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	var orders []db.PaymentOrder
+	if err := db.DB.Where("status = ?", "pending").Order("id ASC").Limit(limit).Find(&orders).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取待支付订单失败"})
+		return
+	}
+	checked, fulfilled, failed := 0, 0, 0
+	failures := make([]gin.H, 0)
+	for _, candidate := range orders {
+		checked++
+		_, wasFulfilled, err := publicapi.QueryAndFulfillPaymentOrder(candidate.OrderNo)
+		if err != nil {
+			failed++
+			failures = append(failures, gin.H{"order_no": candidate.OrderNo, "error": "查单失败"})
+			continue
+		}
+		if wasFulfilled {
+			fulfilled++
+		}
+	}
+	details := fmt.Sprintf("批量支付对账 checked=%d fulfilled=%d failed=%d", checked, fulfilled, failed)
+	recordAdminAction(c, "payment.order.reconcile", "payment_order", "batch", details)
+	c.JSON(http.StatusOK, gin.H{"ok": true, "checked": checked, "fulfilled": fulfilled, "failed": failed, "failures": failures})
+}
+
 type paymentAdminItem struct {
 	db.PaymentOrder
 	UserEmail string `json:"user_email"`
@@ -380,6 +422,46 @@ func ForceFailGeneration(c *gin.Context) {
 	}
 	recordAdminAction(c, "generation.force_fail", "generation", strconv.FormatUint(id, 10), fmt.Sprintf("refund=%d reason=%s", refunded, reason))
 	c.JSON(http.StatusOK, gin.H{"ok": true, "status": "failed", "refunded": refunded})
+}
+
+// RetryGeneration submits a new paid generation using the source task settings.
+func RetryGeneration(c *gin.Context) {
+	id, err := strconv.ParseUint(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "任务 ID 无效"})
+		return
+	}
+	result, err := publicapi.RetryGeneration(id)
+	if err != nil {
+		switch {
+		case errors.Is(err, publicapi.ErrGenerationNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "生成任务不存在"})
+		case errors.Is(err, publicapi.ErrGenerationNotRetryable):
+			c.JSON(http.StatusConflict, gin.H{"error": "仅失败或已过期的图片、视频任务可以重试"})
+		case errors.Is(err, publicapi.ErrRetryInProgress):
+			c.JSON(http.StatusConflict, gin.H{"error": "该任务已有重试任务正在执行"})
+		case errors.Is(err, publicapi.ErrInsufficientCredits):
+			c.JSON(http.StatusPaymentRequired, gin.H{"error": "用户钻石余额不足，无法按原费用重试"})
+		case errors.Is(err, publicapi.ErrRetryProvider):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "原任务使用的模型当前不可用，无法重试"})
+		case errors.Is(err, publicapi.ErrRetryExecutionFailed):
+			response := gin.H{"error": "服务商创建任务失败，已自动退款"}
+			if result != nil && result.Generation != nil {
+				response["task_id"] = result.Generation.ID
+				response["refunded"] = result.Credits
+			}
+			c.JSON(http.StatusBadGateway, response)
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "创建重试任务失败"})
+		}
+		return
+	}
+	if result.Generation.Status == "failed" {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "服务商创建任务失败，已自动退款", "task_id": result.Generation.ID, "refunded": result.Credits})
+		return
+	}
+	recordAdminAction(c, "generation.retry", "generation", strconv.FormatUint(id, 10), fmt.Sprintf("new_task_id=%d credits=%d", result.Generation.ID, result.Credits))
+	c.JSON(http.StatusAccepted, gin.H{"ok": true, "task_id": result.Generation.ID, "status": result.Generation.Status, "credits_spent": result.Credits})
 }
 
 func ListPaymentOrders(c *gin.Context) {

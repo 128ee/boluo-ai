@@ -1,7 +1,7 @@
 <script setup>
 import { h, onMounted, ref } from 'vue'
 import axios from 'axios'
-import { message } from 'ant-design-vue'
+import message from 'ant-design-vue/es/message'
 import { ReloadOutlined, SaveOutlined } from '@ant-design/icons-vue'
 
 const props = defineProps({ token: { type: String, required: true } })
