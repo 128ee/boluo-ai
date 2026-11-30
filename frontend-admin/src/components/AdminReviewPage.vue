@@ -39,7 +39,6 @@ const {
 } = useAdminInspiration()
 
 const adminToken = ref(getStoredAdminToken())
-const loginTokenInput = ref(adminToken.value)
 const loginUsername = ref('')
 const loginPassword = ref('')
 const authLoading = ref(false)
@@ -196,7 +195,6 @@ const logout = (withNotice = true) => {
   if (adminToken.value) logoutAdmin().catch(() => {})
   saveAdminToken('')
   adminToken.value = ''
-  loginTokenInput.value = ''
   clearTableState()
   currentAdmin.value = null
   if (withNotice) message.info('已退出登录')
@@ -213,43 +211,22 @@ const verifyToken = async () => {
 }
 
 const authenticate = async () => {
-  if (loginUsername.value.trim() && loginPassword.value) {
-    authLoading.value = true
-    try {
-      const data = await loginAdmin(loginUsername.value.trim(), loginPassword.value)
-      adminToken.value = data.token
-      loginTokenInput.value = data.token
-      loginPassword.value = ''
-      await verifyToken()
-      message.success('登录成功')
-      if (activeModule.value === 'inspiration_review') await fetchList(true)
-    } catch (error) {
-      saveAdminToken('')
-      adminToken.value = ''
-      message.error(extractError(error, '账号或密码错误'))
-    } finally {
-      authLoading.value = false
-    }
+  if (!loginUsername.value.trim() || !loginPassword.value) {
+    message.warning('请输入管理员账号和密码')
     return
   }
-  const token = loginTokenInput.value.trim()
-  if (!token) {
-    message.warning('请输入管理端 Token')
-    return
-  }
-
   authLoading.value = true
-  saveAdminToken(token)
-  adminToken.value = getStoredAdminToken()
   try {
+    const data = await loginAdmin(loginUsername.value.trim(), loginPassword.value)
+    adminToken.value = data.token
+    loginPassword.value = ''
     await verifyToken()
     message.success('登录成功')
-    if (activeModule.value === 'inspiration_review') {
-      await fetchList(true)
-    }
+    if (activeModule.value === 'inspiration_review') await fetchList(true)
   } catch (error) {
-    logout(false)
-    message.error(extractError(error, 'Token 无效或服务不可用'))
+    saveAdminToken('')
+    adminToken.value = ''
+    message.error(extractError(error, '账号或密码错误'))
   } finally {
     authLoading.value = false
   }
@@ -280,7 +257,7 @@ const fetchList = async (resetPage = false) => {
   } catch (error) {
     if (isAuthError(error)) {
       logout(false)
-      message.error('登录已失效，请重新输入 Token')
+      message.error('登录已失效，请重新登录')
       return
     }
     clearTableState()
@@ -343,7 +320,7 @@ const saveContent = async () => {
   } catch (error) {
     if (isAuthError(error)) {
       logout(false)
-      message.error('登录已失效，请重新输入 Token')
+      message.error('登录已失效，请重新登录')
       return
     }
     message.error(extractError(error, '更新内容失败'))
@@ -365,7 +342,7 @@ const toggleVisibility = async (item) => {
   } catch (error) {
     if (isAuthError(error)) {
       logout(false)
-      message.error('登录已失效，请重新输入 Token')
+      message.error('登录已失效，请重新登录')
       return
     }
     message.error(extractError(error, '更新上下架状态失败'))
@@ -394,7 +371,7 @@ const doReview = async (item, action) => {
   } catch (error) {
     if (isAuthError(error)) {
       logout(false)
-      message.error('登录已失效，请重新输入 Token')
+      message.error('登录已失效，请重新登录')
       return
     }
     message.error(extractError(error, '提交审核失败'))
@@ -415,7 +392,6 @@ const columns = [
 
 onMounted(async () => {
   if (hasAdminToken.value) {
-    loginTokenInput.value = adminToken.value
     try {
       await verifyToken()
       if (activeModule.value === 'inspiration_review') await fetchList(true)
@@ -458,15 +434,6 @@ onMounted(async () => {
           @press-enter="authenticate"
         />
         <a-button type="primary" size="large" block :loading="authLoading" @click="authenticate">账号登录</a-button>
-        <a-divider>已有管理会话</a-divider>
-        <a-input-password
-          v-model:value="loginTokenInput"
-          size="large"
-          :prefix="h(LockOutlined)"
-          placeholder="管理会话 Token"
-          @press-enter="authenticate"
-        />
-        <a-button size="large" block :loading="authLoading" @click="authenticate">使用会话 Token 登录</a-button>
       </a-card>
     </div>
   </div>
