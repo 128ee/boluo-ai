@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
+import { siteSettings } from '../stores/siteSettings'
 
 const { t } = useI18n()
 const emit = defineEmits(['login-success', 'close'])
@@ -315,12 +316,12 @@ const handleKeyDown = (e) => {
 // OAuth login
 const oauthLoading = ref(false)
 
-const handleLinuxDoLogin = async () => {
+const handleOAuthLogin = async (provider) => {
   oauthLoading.value = true
   error.value = ''
 
   try {
-    const response = await axios.get('/api/auth/oauth/linuxdo')
+    const response = await axios.get(`/api/auth/oauth/${provider}`)
     const authURL = response.data.url
 
     // Open popup window (centered, 600x700)
@@ -330,7 +331,7 @@ const handleLinuxDoLogin = async () => {
     const top = window.screenY + (window.outerHeight - height) / 2
     const popup = window.open(
       authURL,
-      'linuxdo-oauth',
+      `${provider}-oauth`,
       `width=${width},height=${height},left=${left},top=${top},toolbar=no,menubar=no,scrollbars=yes`
     )
 
@@ -758,7 +759,7 @@ const handleLinuxDoLogin = async () => {
         </div>
         <button
           class="oauth-btn linuxdo-btn"
-          @click="handleLinuxDoLogin"
+          @click="handleOAuthLogin('linuxdo')"
           :disabled="oauthLoading"
         >
           <span v-if="oauthLoading" class="spinner-small"></span>
@@ -767,6 +768,16 @@ const handleLinuxDoLogin = async () => {
             <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
           </svg>
           {{ $t('auth.loginWithLinuxDo') }}
+        </button>
+        <button
+          v-if="siteSettings.wechat_oauth_enabled"
+          class="oauth-btn wechat-btn"
+          @click="handleOAuthLogin('wechat')"
+          :disabled="oauthLoading"
+        >
+          <span v-if="oauthLoading" class="spinner-small"></span>
+          <span v-else class="wechat-icon" aria-hidden="true">微</span>
+          {{ $t('auth.loginWithWeChat') }}
         </button>
       </template>
 
@@ -1334,6 +1345,28 @@ const handleLinuxDoLogin = async () => {
   background: var(--color-tint-white-08);
   border-color: var(--color-tint-white-20);
   color: var(--color-text-primary);
+}
+
+.wechat-btn {
+  border-color: rgba(7, 193, 96, 0.45);
+}
+
+.wechat-btn:hover:not(:disabled) {
+  border-color: #07c160;
+  color: #07c160;
+}
+
+.wechat-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #07c160;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .oauth-btn:disabled {

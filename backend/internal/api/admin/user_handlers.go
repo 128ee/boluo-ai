@@ -123,7 +123,48 @@ func GetUser(c *gin.Context) {
 	db.DB.Model(&db.InvitationRecord{}).Where("inviter_id = ?", id).Count(&invitations)
 	var transactions []db.CreditTransaction
 	db.DB.Where("user_id = ?", id).Order("id DESC").Limit(30).Find(&transactions)
-	c.JSON(http.StatusOK, gin.H{"user": userSummary(user), "stats": gin.H{"generations": generations, "invitations": invitations}, "transactions": transactions})
+	var notes []db.UserNote
+	db.DB.Where("user_id = ?", id).Order("id DESC").Limit(50).Find(&notes)
+	c.JSON(http.StatusOK, gin.H{"user": userSummary(user), "stats": gin.H{"generations": generations, "invitations": invitations}, "transactions": transactions, "notes": notes})
+}
+
+func AddUserNote(c *gin.Context) {
+	id, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Content string `json:"content" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Content) == "" || len([]rune(req.Content)) > 2000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "备注内容无效"})
+		return
+	}
+	note := db.UserNote{UserID: id, OperatorID: c.GetString("adminOperatorID"), Content: strings.TrimSpace(req.Content), CreatedAt: time.Now()}
+	if err := db.DB.Create(&note).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存用户备注失败"})
+		return
+	}
+	recordAdminAction(c, "user.note.create", "user", c.Param("id"), "添加客服备注")
+	c.JSON(http.StatusCreated, gin.H{"item": note})
+}
+
+func RevokeUserSessions(c *gin.Context) {
+	id, ok := parseUserID(c)
+	if !ok {
+		return
+	}
+	result := db.DB.Model(&db.User{}).Where("id = ?", id).UpdateColumn("token_version", gorm.Expr("token_version + 1"))
+	if result.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "强制注销用户失败"})
+		return
+	}
+	if result.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		return
+	}
+	recordAdminAction(c, "user.sessions.revoke", "user", c.Param("id"), "强制注销全部用户会话")
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 // UpdateUserStatus enables or disables an account.

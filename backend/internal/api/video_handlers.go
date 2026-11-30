@@ -73,15 +73,7 @@ func processVideoGeneration(gen *db.Generation) {
 	// 超时检测：超过30分钟视为卡死，标记失败并退还钻石
 	if time.Since(gen.CreatedAt) > 30*time.Minute {
 		log.Printf("[VideoPoller] 任务超时 [task:%s]，标记为失败并退还钻石", taskID)
-		updates := map[string]interface{}{
-			"status":     "failed",
-			"error_msg":  "任务处理超时，已自动退还钻石",
-			"updated_at": time.Now(),
-		}
-		result := db.DB.Model(&db.Generation{}).Where("id = ? AND status IN ?", gen.ID, []string{"queued", "running", "pending"}).Updates(updates)
-		if result.Error == nil && result.RowsAffected > 0 {
-			refundCredits(gen.UserID, gen.CreditsCost, "video-task-"+taskID)
-		}
+		updateGenerationFailed(gen.ID, "任务处理超时，已自动退还钻石", gen.CreditsCost, gen.UserID)
 		return
 	}
 
@@ -164,10 +156,8 @@ func processVideoGeneration(gen *db.Generation) {
 
 	// 失败：记录错误信息
 	if statusResult.Status == "failed" {
-		if statusResult.ErrorMessage != "" {
-			updates["error_msg"] = statusResult.ErrorMessage
-		}
-		needUpdate = true
+		updateGenerationFailed(gen.ID, statusResult.ErrorMessage, gen.CreditsCost, gen.UserID)
+		return
 	}
 
 	if needUpdate {
@@ -179,10 +169,6 @@ func processVideoGeneration(gen *db.Generation) {
 		}
 		if result.RowsAffected == 0 {
 			return
-		}
-		// DB 更新成功后再退还钻石（防止重复退款）
-		if statusResult.Status == "failed" {
-			refundCredits(gen.UserID, gen.CreditsCost, "video-task-"+taskID)
 		}
 	}
 }

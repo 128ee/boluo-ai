@@ -42,6 +42,11 @@ func UserAuthMiddleware() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
+		if claims.TokenVersion != user.TokenVersion {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "登录已失效，请重新登录"})
+			c.Abort()
+			return
+		}
 
 		c.Set("userID", claims.UserID)
 		c.Set("email", claims.Email)

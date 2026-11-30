@@ -8,7 +8,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -170,7 +172,7 @@ func LinuxDoOAuthCallback(c *gin.Context) {
 	db.DB.Model(&user).Update("last_login_at", &now)
 
 	// Generate JWT
-	jwtToken, err := auth.GenerateUserToken(user.ID, user.Email)
+	jwtToken, err := auth.GenerateUserToken(user.ID, user.Email, user.TokenVersion)
 	if err != nil {
 		log.Printf("generate jwt failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成令牌失败"})
@@ -190,6 +192,176 @@ func LinuxDoOAuthCallback(c *gin.Context) {
 			"email_verified": user.EmailVerified,
 		},
 	})
+}
+
+// WeChatOAuthURL returns the WeChat Open Platform website QR-login URL.
+func WeChatOAuthURL(c *gin.Context) {
+	if !config.IsWeChatOAuthEnabled() || config.GetWeChatAppID() == "" || config.GetWeChatAppSecret() == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "微信登录暂未启用"})
+		return
+	}
+	state, err := generateState()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成授权链接失败"})
+		return
+	}
+	redirectURL, err := withOAuthProvider(config.GetWeChatOAuthRedirectURL(), "wechat")
+	if err != nil || strings.TrimSpace(redirectURL) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "微信 OAuth 回调地址未配置"})
+		return
+	}
+	params := url.Values{}
+	params.Set("appid", config.GetWeChatAppID())
+	params.Set("redirect_uri", redirectURL)
+	params.Set("response_type", "code")
+	params.Set("scope", "snsapi_login")
+	params.Set("state", state)
+	c.JSON(http.StatusOK, gin.H{"url": "https://open.weixin.qq.com/connect/qrconnect?" + params.Encode() + "#wechat_redirect"})
+}
+
+type weChatTokenResponse struct {
+	AccessToken string `json:"access_token"`
+	OpenID      string `json:"openid"`
+	ErrCode     int    `json:"errcode"`
+	ErrMsg      string `json:"errmsg"`
+}
+
+type weChatUser struct {
+	OpenID   string `json:"openid"`
+	Nickname string `json:"nickname"`
+	Avatar   string `json:"headimgurl"`
+	UnionID  string `json:"unionid"`
+	ErrCode  int    `json:"errcode"`
+	ErrMsg   string `json:"errmsg"`
+}
+
+// WeChatOAuthCallback exchanges the website QR-login code and signs the user in.
+func WeChatOAuthCallback(c *gin.Context) {
+	var req OAuthCallbackRequest
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Code) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式无效"})
+		return
+	}
+	if !validateState(req.State) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的授权状态，请重新登录"})
+		return
+	}
+
+	query := url.Values{}
+	query.Set("appid", config.GetWeChatAppID())
+	query.Set("secret", config.GetWeChatAppSecret())
+	query.Set("code", req.Code)
+	query.Set("grant_type", "authorization_code")
+	resp, err := oauthHTTPClient.Get("https://api.weixin.qq.com/sns/oauth2/access_token?" + query.Encode())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "微信授权失败，请重试"})
+		return
+	}
+	var token weChatTokenResponse
+	if err := decodeOAuthJSON(resp, &token); err != nil || token.ErrCode != 0 || token.AccessToken == "" || token.OpenID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "微信授权失败，请重试"})
+		return
+	}
+
+	userQuery := url.Values{"access_token": {token.AccessToken}, "openid": {token.OpenID}, "lang": {"zh_CN"}}
+	userResp, err := oauthHTTPClient.Get("https://api.weixin.qq.com/sns/userinfo?" + userQuery.Encode())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取微信用户信息失败"})
+		return
+	}
+	var info weChatUser
+	if err := decodeOAuthJSON(userResp, &info); err != nil || info.ErrCode != 0 {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取微信用户信息失败"})
+		return
+	}
+	if info.OpenID == "" {
+		info.OpenID = token.OpenID
+	}
+
+	var user db.User
+	result := db.DB.Where("wechat_openid = ?", info.OpenID).First(&user)
+	if result.Error == gorm.ErrRecordNotFound {
+		if !config.GetRuntimeSettings().RegistrationEnabled {
+			c.JSON(http.StatusForbidden, gin.H{"error": "当前暂未开放注册"})
+			return
+		}
+		user, err = createWeChatOAuthUser(&info)
+		if err != nil {
+			log.Printf("create wechat oauth user failed: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "创建用户失败"})
+			return
+		}
+	} else if result.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户失败"})
+		return
+	}
+	if user.Status != "active" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "账号已被禁用"})
+		return
+	}
+	now := time.Now()
+	db.DB.Model(&user).Update("last_login_at", &now)
+	jwtToken, err := auth.GenerateUserToken(user.ID, user.Email, user.TokenVersion)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成令牌失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": jwtToken, "user": gin.H{"id": user.ID, "email": user.Email, "nickname": user.Nickname, "avatar": user.Avatar, "credits": user.Credits, "invite_code": user.InviteCode, "status": user.Status, "email_verified": user.EmailVerified}})
+}
+
+func withOAuthProvider(raw, provider string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("invalid oauth redirect url")
+	}
+	q := parsed.Query()
+	q.Set("provider", provider)
+	parsed.RawQuery = q.Encode()
+	return parsed.String(), nil
+}
+
+func decodeOAuthJSON(resp *http.Response, value interface{}) error {
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("oauth provider status %d", resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(value)
+}
+
+func createWeChatOAuthUser(info *weChatUser) (db.User, error) {
+	inviteCode := ""
+	for i := 0; i < 10; i++ {
+		inviteCode = db.GenerateInviteCode()
+		var count int64
+		db.DB.Model(&db.User{}).Where("invite_code = ?", inviteCode).Count(&count)
+		if count == 0 {
+			break
+		}
+	}
+	registrationGift := config.GetRuntimeSettings().RegistrationGiftCredits
+	now := time.Now()
+	user := db.User{Email: fmt.Sprintf("wechat_%s@oauth.local", info.OpenID), Nickname: info.Nickname, Avatar: info.Avatar, WeChatOpenID: &info.OpenID, Credits: registrationGift, Status: "active", InviteCode: inviteCode, LastLoginAt: &now}
+	tx := db.DB.Begin()
+	if err := tx.Create(&user).Error; err != nil {
+		tx.Rollback()
+		return db.User{}, fmt.Errorf("create user failed: %w", err)
+	}
+	if registrationGift > 0 {
+		creditTx := db.CreditTransaction{UserID: user.ID, Delta: registrationGift, BalanceAfter: registrationGift, Type: "register_gift", Source: "oauth_wechat", Note: "微信 OAuth 注册赠送", CreatedAt: now}
+		if err := tx.Create(&creditTx).Error; err != nil {
+			tx.Rollback()
+			return db.User{}, fmt.Errorf("create credit tx failed: %w", err)
+		}
+	}
+	notification := db.UserNotification{UserID: user.ID, BizKey: fmt.Sprintf("welcome_%d", user.ID), Title: "欢迎来到 小野 AI", Summary: fmt.Sprintf("注册成功！你已获得 %d 钻石，每日签到可免费领取更多钻石。", registrationGift), Content: fmt.Sprintf("Hi，欢迎加入 小野 AI！\n\n你已获得 %d 颗钻石作为新人礼物，可以立即开始 AI 创作。", registrationGift), CreatedAt: now, UpdatedAt: now}
+	if err := tx.Create(&notification).Error; err != nil {
+		tx.Rollback()
+		return db.User{}, fmt.Errorf("create notification failed: %w", err)
+	}
+	if err := tx.Commit().Error; err != nil {
+		return db.User{}, fmt.Errorf("commit failed: %w", err)
+	}
+	return user, nil
 }
 
 var oauthHTTPClient = &http.Client{Timeout: 15 * time.Second}

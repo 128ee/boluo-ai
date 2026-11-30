@@ -11,7 +11,7 @@ const loading = ref(false)
 const saving = ref(false)
 const testing = ref('')
 const secretsSet = reactive({})
-const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, smtp: false, oauth: false, credit: false, rainbow: false })
+const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, smtp: false, oauth: false, wechat: false, credit: false, rainbow: false })
 const clearStorageSecret = ref(false)
 const settings = reactive({
   registration_enabled: true, email_password_login_enabled: true, email_code_login_enabled: true,
@@ -25,6 +25,7 @@ const settings = reactive({
   footer_html: '', footer_links_json: '[]',
   smtp_host: '', smtp_port: '587', smtp_user: '', smtp_password: '', smtp_from_email: '', smtp_from_name: '',
   linuxdo_oauth_enabled: false, linuxdo_client_id: '', linuxdo_client_secret: '', oauth_redirect_url: '',
+  wechat_oauth_enabled: false, wechat_app_id: '', wechat_app_secret: '', wechat_oauth_redirect_url: '',
   linuxdo_credit_enabled: false, linuxdo_credit_pid: '', linuxdo_credit_key: '', linuxdo_credit_notify_url: '', linuxdo_credit_return_url: '',
   rainbow_epay_enabled: false, rainbow_epay_base_url: '', rainbow_epay_pid: '', rainbow_epay_key: '', rainbow_epay_notify_url: '', rainbow_epay_return_url: '', rainbow_epay_pay_type: 'alipay',
   payment_plans_json: '[]',
@@ -65,6 +66,7 @@ async function saveSettings() {
     payload.clear_sub2api_key = clearKeys.sub2api
     payload.clear_smtp_password = clearKeys.smtp
     payload.clear_linuxdo_client_secret = clearKeys.oauth
+    payload.clear_wechat_app_secret = clearKeys.wechat
     payload.clear_linuxdo_credit_key = clearKeys.credit
     payload.clear_rainbow_epay_key = clearKeys.rainbow
     payload.clear_oss_access_key_secret = clearStorageSecret.value
@@ -78,6 +80,7 @@ async function saveSettings() {
     settings.sub2api_api_key = ''
     settings.smtp_password = ''
     settings.linuxdo_client_secret = ''
+    settings.wechat_app_secret = ''
     settings.linuxdo_credit_key = ''
     settings.rainbow_epay_key = ''
     settings.oss_access_key_id = ''
@@ -168,6 +171,13 @@ onMounted(loadSettings)
                 <a-form-item label="Client ID"><a-input v-model:value="settings.linuxdo_client_id" /></a-form-item>
                 <a-form-item label="Client Secret"><a-input-password v-model:value="settings.linuxdo_client_secret" :placeholder="secretsSet.linuxdo_client_secret ? '已配置，留空保持不变' : '填写 Client Secret'" /><a-checkbox v-if="secretsSet.linuxdo_client_secret" v-model:checked="clearKeys.oauth">清除已保存密钥</a-checkbox></a-form-item>
                 <a-form-item label="OAuth 回调地址"><a-input v-model:value="settings.oauth_redirect_url" placeholder="https://你的域名/oauth/callback" /></a-form-item>
+              </a-col>
+              <a-col :xs="24" :xl="12"><h3>微信网站扫码登录</h3>
+                <a-alert type="info" show-icon message="微信开放平台网站应用" description="请填写网站应用的 AppID、AppSecret。授权回调地址应为 https://你的域名/oauth/callback?provider=wechat，并需在微信开放平台配置授权域名。" />
+                <a-form-item label="启用微信登录"><a-switch v-model:checked="settings.wechat_oauth_enabled" /></a-form-item>
+                <a-form-item label="AppID"><a-input v-model:value="settings.wechat_app_id" /></a-form-item>
+                <a-form-item label="AppSecret"><a-input-password v-model:value="settings.wechat_app_secret" :placeholder="secretsSet.wechat_app_secret ? '已配置，留空保持不变' : '填写 AppSecret'" /><a-checkbox v-if="secretsSet.wechat_app_secret" v-model:checked="clearKeys.wechat">清除已保存密钥</a-checkbox></a-form-item>
+                <a-form-item label="OAuth 回调地址"><a-input v-model:value="settings.wechat_oauth_redirect_url" placeholder="https://你的域名/oauth/callback" /></a-form-item>
               </a-col>
               <a-col :xs="24" :xl="12"><h3>彩虹易支付</h3>
                 <a-alert type="info" show-icon message="支付回调地址" description="将异步通知地址填写为 https://你的域名/api/payment/notify/rainbow，支付方式可填 alipay、wxpay、qqpay 或服务商支持的值。" />

@@ -17,6 +17,7 @@ const drawerOpen = ref(false)
 const saving = ref(false)
 const filters = reactive({ delta: 0, note: '', password: '' })
 const profileForm = reactive({ nickname: '', email_verified: false })
+const supportNote = ref('')
 const headers = computed(() => ({ 'X-Admin-Token': props.token }))
 
 async function loadUsers() {
@@ -39,6 +40,7 @@ async function openUser(user) {
   filters.delta = 0
   filters.note = ''
   filters.password = ''
+  supportNote.value = ''
   try {
     const { data } = await axios.get(`/api/admin/users/${user.id}`, { headers: headers.value })
     detail.value = data
@@ -108,6 +110,28 @@ async function resetPassword() {
   finally { saving.value = false }
 }
 
+async function addSupportNote() {
+  if (!selectedUser.value || !supportNote.value.trim()) return
+  saving.value = true
+  try {
+    await axios.post(`/api/admin/users/${selectedUser.value.id}/notes`, { content: supportNote.value.trim() }, { headers: headers.value })
+    supportNote.value = ''
+    await openUser(selectedUser.value)
+    message.success('客服备注已保存')
+  } catch (error) { message.error(error.response?.data?.error || '保存备注失败') }
+  finally { saving.value = false }
+}
+
+async function revokeSessions() {
+  if (!selectedUser.value) return
+  saving.value = true
+  try {
+    await axios.post(`/api/admin/users/${selectedUser.value.id}/revoke-sessions`, {}, { headers: headers.value })
+    message.success('该用户的全部登录会话已注销')
+  } catch (error) { message.error(error.response?.data?.error || '注销会话失败') }
+  finally { saving.value = false }
+}
+
 const formatTime = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-'
 const statusLabel = (value) => value === 'active' ? '正常' : value === 'banned' ? '封禁' : '已停用'
 const statusColor = (value) => value === 'active' ? 'success' : value === 'banned' ? 'error' : 'default'
@@ -170,7 +194,18 @@ onMounted(loadUsers)
           <a-button v-if="selectedUser.status === 'active'" danger :loading="saving" @click="updateStatus('disabled')">停用账号</a-button>
           <a-button v-else type="primary" :loading="saving" @click="updateStatus('active')">恢复账号</a-button>
           <a-button v-if="selectedUser.status !== 'banned'" danger ghost :loading="saving" @click="updateStatus('banned')">封禁账号</a-button>
+          <a-popconfirm title="强制注销该用户的全部登录会话？" @confirm="revokeSessions"><a-button :loading="saving">强制注销会话</a-button></a-popconfirm>
         </div>
+
+        <h3>客服备注</h3>
+        <a-list size="small" :data-source="detail.notes || []" bordered>
+          <template #renderItem="{ item }"><a-list-item><div class="note-item"><span>{{ item.content }}</span><small>{{ item.operator_id }} · {{ formatTime(item.created_at) }}</small></div></a-list-item></template>
+          <template #emptyText>暂无客服备注</template>
+        </a-list>
+        <a-form layout="vertical" class="note-form">
+          <a-form-item><a-textarea v-model:value="supportNote" :rows="3" :maxlength="2000" placeholder="记录用户反馈或处理进展" /></a-form-item>
+          <a-button type="primary" :loading="saving" :disabled="!supportNote.trim()" @click="addSupportNote">添加备注</a-button>
+        </a-form>
 
         <h3>用户资料</h3>
         <a-form layout="vertical">
@@ -215,4 +250,7 @@ onMounted(loadUsers)
 .balance-line strong { color: rgba(0, 0, 0, .88); font-size: 18px; }
 .password-button { margin-top: 8px; }
 h3 { margin: 24px 0 12px; font-size: 15px; }
+.note-item { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.note-item small { color: rgba(0, 0, 0, .55); }
+.note-form { margin-top: 12px; }
 </style>

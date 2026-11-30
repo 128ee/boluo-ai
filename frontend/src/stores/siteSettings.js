@@ -8,7 +8,9 @@ export const siteSettings = reactive({
   author: '',
   og_image: '',
   footer_html: '',
-  footer_links: []
+  footer_links: [],
+  linuxdo_oauth_enabled: false,
+  wechat_oauth_enabled: false
 })
 
 function setMeta(selector, attribute, value) {

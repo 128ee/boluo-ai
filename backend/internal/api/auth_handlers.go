@@ -333,7 +333,7 @@ func Register(c *gin.Context) {
 	db.DB.Model(&verification).Update("used", true)
 
 	// 生成JWT令牌
-	token, err := auth.GenerateUserToken(user.ID, user.Email)
+	token, err := auth.GenerateUserToken(user.ID, user.Email, user.TokenVersion)
 	if err != nil {
 		log.Printf("生成令牌失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "注册成功但登录失败"})
@@ -497,7 +497,7 @@ func LoginWithEmail(c *gin.Context) {
 	})
 
 	// 生成JWT令牌
-	token, err := auth.GenerateUserToken(user.ID, user.Email)
+	token, err := auth.GenerateUserToken(user.ID, user.Email, user.TokenVersion)
 	if err != nil {
 		log.Printf("生成令牌失败: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录失败"})

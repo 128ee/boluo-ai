@@ -55,15 +55,22 @@ func Login(c *gin.Context) {
 	username := strings.TrimSpace(req.Username)
 	var user db.AdminUser
 	if err := db.DB.Where("username = ?", username).First(&user).Error; err != nil {
+		_ = db.DB.Create(&db.AdminLoginEvent{Username: username, Success: false, IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent"), Reason: "账号不存在", CreatedAt: time.Now()}).Error
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号或密码错误"})
 		return
 	}
 	now := time.Now()
 	if user.Status != "active" || user.LockedUntil != nil && user.LockedUntil.After(now) {
+		reason := "账号已停用"
+		if user.LockedUntil != nil && user.LockedUntil.After(now) {
+			reason = "账号临时锁定"
+		}
+		_ = db.DB.Create(&db.AdminLoginEvent{AdminID: user.ID, Username: user.Username, Success: false, IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent"), Reason: reason, CreatedAt: now}).Error
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "账号暂不可登录，请稍后重试"})
 		return
 	}
 	if !auth.CheckPassword(req.Password, user.PasswordHash) {
+		_ = db.DB.Create(&db.AdminLoginEvent{AdminID: user.ID, Username: user.Username, Success: false, IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent"), Reason: "密码错误", CreatedAt: time.Now()}).Error
 		_ = db.DB.Transaction(func(tx *gorm.DB) error {
 			var locked db.AdminUser
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&locked, user.ID).Error; err != nil {
@@ -94,12 +101,13 @@ func Login(c *gin.Context) {
 	token := hex.EncodeToString(rawToken)
 	tokenSum := sha256.Sum256([]byte(token))
 	expiresAt := now.Add(adminSessionDuration)
-	session := db.AdminSession{ID: uuid.NewString(), AdminID: user.ID, TokenHash: hex.EncodeToString(tokenSum[:]), ExpiresAt: expiresAt, CreatedAt: now}
+	session := db.AdminSession{ID: uuid.NewString(), AdminID: user.ID, TokenHash: hex.EncodeToString(tokenSum[:]), ExpiresAt: expiresAt, CreatedAt: now, IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent")}
 	if err := db.DB.Create(&session).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "登录失败，请稍后重试"})
 		return
 	}
 	recordAdminActionFor(user, c.ClientIP(), "admin.login", "admin", strings.TrimSpace(user.Username))
+	_ = db.DB.Create(&db.AdminLoginEvent{AdminID: user.ID, Username: user.Username, Success: true, IPAddress: c.ClientIP(), UserAgent: c.GetHeader("User-Agent"), CreatedAt: now}).Error
 	c.JSON(http.StatusOK, gin.H{"token": token, "expires_at": expiresAt, "admin": gin.H{"id": user.ID, "username": user.Username, "role": user.Role}})
 }
 

@@ -14,5 +14,5 @@ func GetSiteSettings(c *gin.Context) {
 	if s.FooterLinksJSON != "" {
 		_ = json.Unmarshal([]byte(s.FooterLinksJSON), &links)
 	}
-	c.JSON(http.StatusOK, gin.H{"title": s.SiteTitle, "description": s.SiteDescription, "keywords": s.SiteKeywords, "author": s.SiteAuthor, "og_image": s.SiteOGImage, "footer_html": s.FooterHTML, "footer_links": links})
+	c.JSON(http.StatusOK, gin.H{"title": s.SiteTitle, "description": s.SiteDescription, "keywords": s.SiteKeywords, "author": s.SiteAuthor, "og_image": s.SiteOGImage, "footer_html": s.FooterHTML, "footer_links": links, "linuxdo_oauth_enabled": s.LinuxDoOAuthEnabled, "wechat_oauth_enabled": s.WeChatOAuthEnabled})
 }

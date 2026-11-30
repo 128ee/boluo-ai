@@ -95,6 +95,7 @@
   "auth.agreementRequired": "Please agree to the Terms of Service and Privacy Policy first",
   "auth.orDivider": "or",
   "auth.loginWithLinuxDo": "Login with Linux.do",
+  "auth.loginWithWeChat": "Login with WeChat",
   "auth.oauthLoading": "Logging in...",
   "auth.oauthSuccess": "Login successful, redirecting...",
   "auth.oauthFailed": "Login failed, please try again",

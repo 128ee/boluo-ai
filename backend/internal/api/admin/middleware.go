@@ -2,10 +2,8 @@ package admin
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -14,11 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// AuthMiddleware accepts expiring database sessions and the legacy static token.
+// AuthMiddleware accepts only expiring, revocable database sessions.
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		expected := strings.TrimSpace(os.Getenv("ADMIN_TOKEN"))
-
 		token := strings.TrimSpace(c.GetHeader("X-Admin-Token"))
 		if token == "" {
 			authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
@@ -29,15 +25,6 @@ func AuthMiddleware() gin.HandlerFunc {
 		if token == "" {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing admin token"})
 			c.Abort()
-			return
-		}
-
-		if expected != "" && subtle.ConstantTimeCompare([]byte(token), []byte(expected)) == 1 {
-			sum := sha256.Sum256([]byte(token))
-			c.Set("adminOperatorSource", "admin_console")
-			c.Set("adminOperatorID", hex.EncodeToString(sum[:8]))
-			c.Set("adminRole", "owner")
-			c.Next()
 			return
 		}
 
@@ -70,29 +57,20 @@ func AuthorizationMiddleware() gin.HandlerFunc {
 		role := c.GetString("adminRole")
 		path := c.FullPath()
 		method := c.Request.Method
-		allowed := false
-		switch role {
-		case "owner":
+		allowed := path == "/api/admin/auth/logout"
+		if role == "owner" {
 			allowed = true
-		case "admin":
-			allowed = !strings.Contains(path, "/admin-users")
-		case "operator":
-			if path == "/api/admin/auth/logout" {
-				allowed = true
-			} else if method == http.MethodGet {
-				allowed = !strings.Contains(path, "/admin-users") && !strings.Contains(path, "/settings")
-			} else {
-				allowed = !strings.Contains(path, "/settings") &&
-					!strings.Contains(path, "/admin-users") &&
-					!strings.Contains(path, "/users/:id/password") &&
-					!strings.Contains(path, "/users/:id/credits") &&
-					!strings.Contains(path, "/licenses") &&
-					!strings.Contains(path, "/payment-orders/:orderNo/query") &&
-					!strings.Contains(path, "/payment-orders/reconcile") &&
-					!strings.Contains(path, "/test-integration")
-			}
-		case "viewer":
-			allowed = path == "/api/admin/auth/logout" || (method == http.MethodGet && !strings.Contains(path, "/admin-users") && !strings.Contains(path, "/settings"))
+		} else if role == "admin" {
+			allowed = allowed || !strings.Contains(path, "/admin-users")
+		} else if role == "operator" {
+			allowed = allowed || operatorRouteAllowed(path, method)
+		} else if role == "viewer" && method == http.MethodGet {
+			allowed = !strings.Contains(path, "/admin-users") &&
+				!strings.Contains(path, "/settings") &&
+				path != "/api/admin/data/export" &&
+				path != "/api/admin/security" &&
+				!strings.HasPrefix(path, "/api/admin/backups") &&
+				path != "/api/admin/task-health"
 		}
 		if !allowed {
 			c.JSON(http.StatusForbidden, gin.H{"error": "当前管理员角色无权执行此操作"})
@@ -101,4 +79,23 @@ func AuthorizationMiddleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+func operatorRouteAllowed(path, method string) bool {
+	if method == http.MethodGet {
+		return !strings.Contains(path, "/admin-users") &&
+			!strings.Contains(path, "/settings") &&
+			path != "/api/admin/data/export" &&
+			path != "/api/admin/security" &&
+			!strings.HasPrefix(path, "/api/admin/backups")
+	}
+	return path == "/api/admin/users/:id/notes" ||
+		path == "/api/admin/users/:id/revoke-sessions" ||
+		path == "/api/admin/generations/:id/fail" ||
+		path == "/api/admin/generations/:id/retry" ||
+		path == "/api/admin/alerts/evaluate" ||
+		path == "/api/admin/alerts/:id/resolve" ||
+		path == "/api/admin/tasks/recover-stale" ||
+		path == "/api/admin/inspirations/:id/review" ||
+		path == "/api/admin/inspirations/:id/content"
 }

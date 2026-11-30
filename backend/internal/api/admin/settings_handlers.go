@@ -20,6 +20,7 @@ type runtimeSettingsRequest struct {
 	ClearSub2APIKey    bool `json:"clear_sub2api_key"`
 	ClearSMTPPassword  bool `json:"clear_smtp_password"`
 	ClearOAuthSecret   bool `json:"clear_linuxdo_client_secret"`
+	ClearWeChatSecret  bool `json:"clear_wechat_app_secret"`
 	ClearCreditKey     bool `json:"clear_linuxdo_credit_key"`
 	ClearRainbowKey    bool `json:"clear_rainbow_epay_key"`
 	ClearOSSSecret     bool `json:"clear_oss_access_key_secret"`
@@ -39,12 +40,13 @@ func GetSettings(c *gin.Context) {
 		"sub2api_api_key":       s.Sub2APIKey != "" || strings.TrimSpace(getenv("SUB2API_API_KEY")) != "",
 		"smtp_password":         s.SMTPPassword != "" || getenv("SMTP_PASSWORD") != "",
 		"linuxdo_client_secret": s.LinuxDoClientSecret != "" || getenv("LINUXDO_CLIENT_SECRET") != "",
+		"wechat_app_secret":     s.WeChatAppSecret != "" || getenv("WECHAT_APP_SECRET") != "",
 		"linuxdo_credit_key":    s.LinuxDoCreditKey != "" || getenv("LINUXDO_CREDIT_KEY") != "",
 		"rainbow_epay_key":      s.RainbowEpayKey != "" || getenv("RAINBOW_EPAY_KEY") != "",
 		"oss_access_key_secret": s.OSSAccessKeySecret != "" || getenv("OSS_ACCESS_KEY_SECRET") != "",
 	}
 	s.GoogleAPIKey, s.VolcengineAPIKey, s.DeepSeekAPIKey, s.Sub2APIKey = "", "", "", ""
-	s.SMTPPassword, s.LinuxDoClientSecret, s.LinuxDoCreditKey, s.RainbowEpayKey = "", "", "", ""
+	s.SMTPPassword, s.LinuxDoClientSecret, s.WeChatAppSecret, s.LinuxDoCreditKey, s.RainbowEpayKey = "", "", "", "", ""
 	s.OSSAccessKeyID, s.OSSAccessKeySecret = "", ""
 	c.JSON(http.StatusOK, gin.H{"settings": s, "secrets_set": secrets})
 }
@@ -90,6 +92,11 @@ func SaveSettings(c *gin.Context) {
 		settings.LinuxDoClientSecret = ""
 	} else if strings.TrimSpace(settings.LinuxDoClientSecret) == "" {
 		settings.LinuxDoClientSecret = current.LinuxDoClientSecret
+	}
+	if req.ClearWeChatSecret {
+		settings.WeChatAppSecret = ""
+	} else if strings.TrimSpace(settings.WeChatAppSecret) == "" {
+		settings.WeChatAppSecret = current.WeChatAppSecret
 	}
 	if req.ClearCreditKey {
 		settings.LinuxDoCreditKey = ""

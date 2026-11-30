@@ -37,8 +37,9 @@ type LicenseClaims struct {
 
 // UserClaims 用于用户JWT认证
 type UserClaims struct {
-	UserID uint64 `json:"user_id"`
-	Email  string `json:"email"`
+	UserID       uint64 `json:"user_id"`
+	Email        string `json:"email"`
+	TokenVersion int    `json:"token_version"`
 	jwt.RegisteredClaims
 }
 
@@ -75,10 +76,15 @@ func ValidateLicenseKey(tokenString string) (*LicenseClaims, error) {
 }
 
 // GenerateUserToken 生成用户登录令牌 (7天有效期)
-func GenerateUserToken(userID uint64, email string) (string, error) {
+func GenerateUserToken(userID uint64, email string, versions ...int) (string, error) {
+	version := 0
+	if len(versions) > 0 {
+		version = versions[0]
+	}
 	claims := &UserClaims{
-		UserID: userID,
-		Email:  email,
+		UserID:       userID,
+		Email:        email,
+		TokenVersion: version,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

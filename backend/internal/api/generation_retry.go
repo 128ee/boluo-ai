@@ -26,6 +26,8 @@ var (
 	ErrRetryExecutionFailed   = errors.New("retry execution failed")
 )
 
+const maxGenerationRetries = 3
+
 // RetryGenerationResult contains the newly created retry task and its charge.
 type RetryGenerationResult struct {
 	Generation *db.Generation
@@ -48,6 +50,9 @@ func RetryGeneration(generationID uint64) (*RetryGenerationResult, error) {
 		}
 		if source.Status != "failed" && source.Status != "expired" {
 			return ErrGenerationNotRetryable
+		}
+		if source.RetryCount >= maxGenerationRetries {
+			return fmt.Errorf("%w: retry limit reached", ErrGenerationNotRetryable)
 		}
 		var activeRetry db.Generation
 		if err := tx.Where("retry_of_id = ? AND status IN ?", source.ID, []string{"pending", "queued", "running", "generating"}).First(&activeRetry).Error; err == nil {
@@ -90,6 +95,13 @@ func RetryGeneration(generationID uint64) (*RetryGenerationResult, error) {
 		}
 		if user.Credits < credits {
 			return ErrInsufficientCredits
+		}
+		retriedAt := time.Now()
+		if err := tx.Model(&db.Generation{}).Where("id = ?", source.ID).Updates(map[string]interface{}{
+			"retry_count":   source.RetryCount + 1,
+			"last_retry_at": retriedAt,
+		}).Error; err != nil {
+			return err
 		}
 		balance := user.Credits - credits
 		updates := map[string]interface{}{"credits": balance, "updated_at": time.Now()}

@@ -12,6 +12,7 @@ onMounted(async () => {
   const params = new URLSearchParams(window.location.search)
   const code = params.get('code')
   const state = params.get('state')
+  const provider = params.get('provider') === 'wechat' ? 'wechat' : 'linuxdo'
 
   if (!code || !state) {
     status.value = 'error'
@@ -20,7 +21,7 @@ onMounted(async () => {
   }
 
   try {
-    const response = await axios.post('/api/auth/oauth/linuxdo/callback', {
+    const response = await axios.post(`/api/auth/oauth/${provider}/callback`, {
       code,
       state
     })

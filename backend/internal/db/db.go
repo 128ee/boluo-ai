@@ -2,6 +2,7 @@ package db
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"math/big"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	mysqlerr "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -44,6 +46,7 @@ type User struct {
 	Email           string     `gorm:"type:varchar(255);uniqueIndex;comment:Email address" json:"email"`
 	PasswordHash    string     `gorm:"type:varchar(255);comment:Password hash" json:"-"`
 	LinuxDoID       *string    `gorm:"column:linuxdo_id;type:varchar(100);uniqueIndex;comment:Linux.do OAuth ID" json:"-"`
+	WeChatOpenID    *string    `gorm:"column:wechat_openid;type:varchar(100);uniqueIndex;comment:WeChat OAuth OpenID" json:"-"`
 	Nickname        string     `gorm:"type:varchar(100);comment:User nickname" json:"nickname"`
 	Avatar          string     `gorm:"type:varchar(500);comment:Avatar URL" json:"avatar"`
 	Credits         int        `gorm:"type:int;default:0;comment:Available credits" json:"credits"`
@@ -59,6 +62,7 @@ type User struct {
 	LastLoginAt     *time.Time `gorm:"type:datetime;comment:Last login time" json:"last_login_at"`
 	CreatedAt       time.Time  `gorm:"type:datetime;comment:Creation time" json:"created_at"`
 	UpdatedAt       time.Time  `gorm:"type:datetime;comment:Last update time" json:"updated_at"`
+	TokenVersion    int        `gorm:"type:int;not null;default:0;comment:Token invalidation version" json:"-"`
 }
 
 type EmailVerification struct {
@@ -170,22 +174,24 @@ type ImageTemplate struct {
 
 // Generation is the canonical private generation history.
 type Generation struct {
-	ID              uint64    `gorm:"primaryKey;comment:Generation ID" json:"id"`
-	RetryOfID       *uint64   `gorm:"type:bigint unsigned;index;comment:Generation retried from" json:"retry_of_id,omitempty"`
-	UserID          uint64    `gorm:"type:bigint;index;not null;comment:User ID" json:"user_id"`
-	Type            string    `gorm:"type:varchar(20);not null;default:'image';index;comment:Generation type" json:"type"`
-	Prompt          string    `gorm:"type:longtext;not null;comment:Prompt" json:"prompt"`
-	ReferenceImages string    `gorm:"type:text;comment:Reference image URLs(JSON)" json:"reference_images"`
-	Params          string    `gorm:"type:text;comment:Params JSON" json:"params"`
-	Images          string    `gorm:"type:text;comment:Output image URLs(JSON)" json:"images"`
-	VideoURL        string    `gorm:"type:varchar(500);comment:Output video URL" json:"video_url"`
-	Status          string    `gorm:"type:varchar(20);default:'success';index;comment:Status" json:"status"`
-	CreditsCost     int       `gorm:"type:int;default:0;comment:Credits cost" json:"credits_cost"`
-	ErrorMsg        string    `gorm:"type:text;comment:Error message" json:"error_msg"`
-	TaskID          *string   `gorm:"type:varchar(100);index;comment:Provider task ID" json:"task_id"`
-	IsFavorite      bool      `gorm:"type:boolean;default:false;index;comment:Is favorite" json:"is_favorite"`
-	CreatedAt       time.Time `gorm:"type:datetime;index;comment:Created at" json:"created_at"`
-	UpdatedAt       time.Time `gorm:"type:datetime;comment:Updated at" json:"updated_at"`
+	ID              uint64     `gorm:"primaryKey;comment:Generation ID" json:"id"`
+	RetryOfID       *uint64    `gorm:"type:bigint unsigned;index;comment:Generation retried from" json:"retry_of_id,omitempty"`
+	UserID          uint64     `gorm:"type:bigint;index;not null;comment:User ID" json:"user_id"`
+	Type            string     `gorm:"type:varchar(20);not null;default:'image';index;comment:Generation type" json:"type"`
+	Prompt          string     `gorm:"type:longtext;not null;comment:Prompt" json:"prompt"`
+	ReferenceImages string     `gorm:"type:text;comment:Reference image URLs(JSON)" json:"reference_images"`
+	Params          string     `gorm:"type:text;comment:Params JSON" json:"params"`
+	Images          string     `gorm:"type:text;comment:Output image URLs(JSON)" json:"images"`
+	VideoURL        string     `gorm:"type:varchar(500);comment:Output video URL" json:"video_url"`
+	Status          string     `gorm:"type:varchar(20);default:'success';index;comment:Status" json:"status"`
+	CreditsCost     int        `gorm:"type:int;default:0;comment:Credits cost" json:"credits_cost"`
+	ErrorMsg        string     `gorm:"type:text;comment:Error message" json:"error_msg"`
+	TaskID          *string    `gorm:"type:varchar(100);index;comment:Provider task ID" json:"task_id"`
+	IsFavorite      bool       `gorm:"type:boolean;default:false;index;comment:Is favorite" json:"is_favorite"`
+	CreatedAt       time.Time  `gorm:"type:datetime;index;comment:Created at" json:"created_at"`
+	UpdatedAt       time.Time  `gorm:"type:datetime;comment:Updated at" json:"updated_at"`
+	RetryCount      int        `gorm:"type:int;not null;default:0;comment:Automatic retry count" json:"retry_count"`
+	LastRetryAt     *time.Time `gorm:"type:datetime;comment:Last retry time" json:"last_retry_at,omitempty"`
 }
 
 // PaymentOrder stores online payment orders for credit purchases.
@@ -236,6 +242,60 @@ type AdminSession struct {
 	ExpiresAt time.Time  `gorm:"type:datetime;index;not null" json:"expires_at"`
 	RevokedAt *time.Time `gorm:"type:datetime" json:"revoked_at"`
 	CreatedAt time.Time  `gorm:"type:datetime" json:"created_at"`
+	IPAddress string     `gorm:"type:varchar(64)" json:"ip_address"`
+	UserAgent string     `gorm:"type:varchar(500)" json:"user_agent"`
+}
+
+type AdminLoginEvent struct {
+	ID        uint64    `gorm:"primaryKey" json:"id"`
+	AdminID   uint64    `gorm:"type:bigint;index;not null" json:"admin_id"`
+	Username  string    `gorm:"type:varchar(80);index" json:"username"`
+	Success   bool      `gorm:"type:boolean;index" json:"success"`
+	IPAddress string    `gorm:"type:varchar(64);index" json:"ip_address"`
+	UserAgent string    `gorm:"type:varchar(500)" json:"user_agent"`
+	Reason    string    `gorm:"type:varchar(255)" json:"reason"`
+	CreatedAt time.Time `gorm:"type:datetime;index" json:"created_at"`
+}
+type AlertRule struct {
+	ID              uint64     `gorm:"primaryKey" json:"id"`
+	Name            string     `gorm:"type:varchar(120);not null" json:"name"`
+	Metric          string     `gorm:"type:varchar(60);index;not null" json:"metric"`
+	Threshold       float64    `gorm:"type:decimal(12,4);not null" json:"threshold"`
+	WindowMin       int        `gorm:"type:int;not null;default:5" json:"window_min"`
+	Channels        string     `gorm:"type:varchar(255)" json:"channels"`
+	Enabled         bool       `gorm:"type:boolean;not null;default:true;index" json:"enabled"`
+	LastTriggeredAt *time.Time `gorm:"type:datetime" json:"last_triggered_at,omitempty"`
+	CreatedAt       time.Time  `gorm:"type:datetime" json:"created_at"`
+	UpdatedAt       time.Time  `gorm:"type:datetime" json:"updated_at"`
+}
+type AlertEvent struct {
+	ID         uint64     `gorm:"primaryKey" json:"id"`
+	RuleID     *uint64    `gorm:"type:bigint;index" json:"rule_id,omitempty"`
+	Metric     string     `gorm:"type:varchar(60);index" json:"metric"`
+	Severity   string     `gorm:"type:varchar(20);index;default:'warning'" json:"severity"`
+	Title      string     `gorm:"type:varchar(200)" json:"title"`
+	Message    string     `gorm:"type:text" json:"message"`
+	Status     string     `gorm:"type:varchar(20);index;default:'open'" json:"status"`
+	ResolvedBy string     `gorm:"type:varchar(100)" json:"resolved_by"`
+	ResolvedAt *time.Time `gorm:"type:datetime" json:"resolved_at,omitempty"`
+	CreatedAt  time.Time  `gorm:"type:datetime;index" json:"created_at"`
+}
+type UserNote struct {
+	ID         uint64    `gorm:"primaryKey" json:"id"`
+	UserID     uint64    `gorm:"type:bigint;index;not null" json:"user_id"`
+	OperatorID string    `gorm:"type:varchar(100);index" json:"operator_id"`
+	Content    string    `gorm:"type:text;not null" json:"content"`
+	CreatedAt  time.Time `gorm:"type:datetime;index" json:"created_at"`
+}
+type BackupRecord struct {
+	ID        uint64    `gorm:"primaryKey" json:"id"`
+	Kind      string    `gorm:"type:varchar(30);index;not null" json:"kind"`
+	Path      string    `gorm:"type:varchar(500)" json:"path"`
+	Size      int64     `gorm:"type:bigint" json:"size"`
+	Status    string    `gorm:"type:varchar(20);index" json:"status"`
+	ErrorMsg  string    `gorm:"type:text" json:"error_msg"`
+	CreatedBy string    `gorm:"type:varchar(100)" json:"created_by"`
+	CreatedAt time.Time `gorm:"type:datetime;index" json:"created_at"`
 }
 
 // InspirationPost stores user-curated public posts for the inspiration feed.
@@ -343,19 +403,23 @@ func InitDB() {
 		log.Fatalf("database connection returned nil")
 	}
 
-	runMigrations()
+	if err := runMigrations(); err != nil {
+		log.Fatalf("database migrations failed: %v", err)
+	}
 	log.Println("database initialized")
 }
 
 // runMigrations executes SQL migration files that have not been applied yet.
 // It creates a schema_migrations tracking table and processes .sql files in
 // sorted order from the migrations directory.
-func runMigrations() {
+func runMigrations() error {
 	// Ensure tracking table exists.
-	DB.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+	if err := DB.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
 		version VARCHAR(255) NOT NULL PRIMARY KEY,
 		applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`).Error; err != nil {
+		return fmt.Errorf("create schema_migrations table: %w", err)
+	}
 
 	// Locate migrations directory.
 	candidates := []string{
@@ -370,15 +434,13 @@ func runMigrations() {
 		}
 	}
 	if migrationsDir == "" {
-		log.Println("migrations: directory not found, skipping")
-		return
+		return fmt.Errorf("migrations directory not found")
 	}
 
 	// Collect .sql files sorted by name.
 	entries, err := os.ReadDir(migrationsDir)
 	if err != nil {
-		log.Printf("migrations: failed to read directory: %v", err)
-		return
+		return fmt.Errorf("read migrations directory: %w", err)
 	}
 	var files []string
 	for _, e := range entries {
@@ -391,7 +453,9 @@ func runMigrations() {
 	// Load already-applied versions.
 	applied := make(map[string]bool)
 	var versions []string
-	DB.Raw("SELECT version FROM schema_migrations").Scan(&versions)
+	if err := DB.Raw("SELECT version FROM schema_migrations").Scan(&versions).Error; err != nil {
+		return fmt.Errorf("read applied migrations: %w", err)
+	}
 	for _, v := range versions {
 		applied[v] = true
 	}
@@ -403,26 +467,36 @@ func runMigrations() {
 		}
 		data, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {
-			log.Printf("migrations: failed to read %s: %v", name, err)
-			continue
+			return fmt.Errorf("read migration %s: %w", name, err)
 		}
-
 		stmts := splitSQL(string(data))
-		failed := false
-		for _, stmt := range stmts {
-			if err := DB.Exec(stmt).Error; err != nil {
-				log.Printf("migrations: [%s] statement error (may be expected): %v", name, err)
-				failed = true
-			}
-		}
 
-		if !failed {
-			DB.Exec("INSERT INTO schema_migrations (version) VALUES (?)", name)
-			log.Printf("migrations: applied %s", name)
-		} else {
-			log.Printf("migrations: %s had errors, not marking as applied", name)
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			for _, stmt := range stmts {
+				if err := tx.Exec(stmt).Error; err != nil {
+					if isDuplicateSchemaObject(err) {
+						log.Printf("migrations: [%s] schema object already exists, continuing", name)
+						continue
+					}
+					return fmt.Errorf("migration %s failed: %w", name, err)
+				}
+			}
+			return tx.Exec("INSERT INTO schema_migrations (version) VALUES (?)", name).Error
+		})
+		if err != nil {
+			return err
 		}
+		log.Printf("migrations: applied %s", name)
 	}
+	return nil
+}
+
+func isDuplicateSchemaObject(err error) bool {
+	var mysqlError *mysqlerr.MySQLError
+	if !errors.As(err, &mysqlError) {
+		return false
+	}
+	return mysqlError.Number == 1060 || mysqlError.Number == 1061
 }
 
 // splitSQL splits a SQL script into individual statements by semicolons,

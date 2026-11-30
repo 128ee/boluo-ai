@@ -92,6 +92,7 @@
   "auth.agreementRequired": "请先勾选并同意用户协议与隐私政策",
   "auth.orDivider": "或",
   "auth.loginWithLinuxDo": "使用 Linux.do 登录",
+  "auth.loginWithWeChat": "使用微信登录",
   "auth.oauthLoading": "正在登录...",
   "auth.oauthSuccess": "登录成功，正在跳转...",
   "auth.oauthFailed": "登录失败，请重试",

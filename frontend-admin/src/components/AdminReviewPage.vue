@@ -26,6 +26,7 @@ const AdminDashboardPage = defineAsyncComponent(() => import('./AdminDashboardPa
 const AdminManagementPage = defineAsyncComponent(() => import('./AdminManagementPage.vue'))
 const AdminAccountsPage = defineAsyncComponent(() => import('./AdminAccountsPage.vue'))
 const AdminModelsPage = defineAsyncComponent(() => import('./AdminModelsPage.vue'))
+const AdminQualityPage = defineAsyncComponent(() => import('./AdminQualityPage.vue'))
 
 const {
   getStoredAdminToken,
@@ -79,7 +80,12 @@ const baseModuleMenuItems = [
   { key: 'audit_logs', icon: () => h(HistoryOutlined), label: '操作审计' },
   { key: 'licenses', icon: () => h(WalletOutlined), label: '兑换码管理' },
   { key: 'notifications', icon: () => h(ApiOutlined), label: '站内通知' },
-  { key: 'api_logs', icon: () => h(HistoryOutlined), label: 'API 调用日志' }
+  { key: 'api_logs', icon: () => h(HistoryOutlined), label: 'API 调用日志' },
+  { key: 'security', icon: () => h(LockOutlined), label: '管理员安全' },
+  { key: 'alerts', icon: () => h(ApiOutlined), label: '监控与告警' },
+  { key: 'backups', icon: () => h(HistoryOutlined), label: '数据备份' },
+  { key: 'task_health', icon: () => h(ReloadOutlined), label: '任务与客服' },
+  { key: 'data_export', icon: () => h(ShoppingOutlined), label: '数据导出' }
 ]
 const moduleMenuItems = computed(() => {
   const role = currentAdmin.value?.role
@@ -89,11 +95,12 @@ const moduleMenuItems = computed(() => {
   }
   if (role === 'operator') items = items.filter((item) => item.key !== 'licenses')
   if (role === 'viewer') items = items.filter((item) => !['licenses', 'notifications'].includes(item.key))
+  if (role === 'operator' || role === 'viewer') items = items.filter((item) => !['security', 'backups', 'data_export'].includes(item.key))
   if (role === 'owner') items.push({ key: 'admin_accounts', icon: () => h(TeamOutlined), label: '管理员账号' })
   return items
 })
 
-const adminRoleLabel = computed(() => ({ owner: '所有者', admin: '管理员', operator: '运营员', viewer: '只读' }[currentAdmin.value?.role] || '旧版 Token'))
+const adminRoleLabel = computed(() => ({ owner: '所有者', admin: '管理员', operator: '运营员', viewer: '只读' }[currentAdmin.value?.role] || '未知角色'))
 
 const reviewStatusOptions = [
   { label: '待审核', value: 'pending' },
@@ -124,6 +131,11 @@ const moduleTitle = computed(() => {
   if (activeModule.value === 'notifications') return '站内通知'
   if (activeModule.value === 'api_logs') return 'API 调用日志'
   if (activeModule.value === 'admin_accounts') return '管理员账号'
+  if (activeModule.value === 'security') return '管理员安全'
+  if (activeModule.value === 'alerts') return '监控与告警'
+  if (activeModule.value === 'backups') return '数据备份'
+  if (activeModule.value === 'task_health') return '任务与客服'
+  if (activeModule.value === 'data_export') return '数据导出'
   return '灵感内容审核'
 })
 
@@ -144,6 +156,11 @@ const moduleSubTitle = computed(() => {
   if (activeModule.value === 'notifications') return '向单个用户或全体用户发送站内消息'
   if (activeModule.value === 'api_logs') return '接口调用状态、耗时与失败排查'
   if (activeModule.value === 'admin_accounts') return '后台登录账号、角色与会话管理'
+  if (activeModule.value === 'security') return '管理员登录记录与活动会话'
+  if (activeModule.value === 'alerts') return '系统指标阈值与告警事件'
+  if (activeModule.value === 'backups') return '数据库备份记录与下载'
+  if (activeModule.value === 'task_health') return '卡住任务处置与客服备注'
+  if (activeModule.value === 'data_export') return '导出用户、订单、流水和任务数据'
   return '发布内容审核、筛选与处理'
 })
 
@@ -441,15 +458,15 @@ onMounted(async () => {
           @press-enter="authenticate"
         />
         <a-button type="primary" size="large" block :loading="authLoading" @click="authenticate">账号登录</a-button>
-        <a-divider>兼容登录</a-divider>
+        <a-divider>已有管理会话</a-divider>
         <a-input-password
           v-model:value="loginTokenInput"
           size="large"
           :prefix="h(LockOutlined)"
-          placeholder="旧版 ADMIN_TOKEN"
+          placeholder="管理会话 Token"
           @press-enter="authenticate"
         />
-        <a-button size="large" block :loading="authLoading" @click="authenticate">使用 Token 登录</a-button>
+        <a-button size="large" block :loading="authLoading" @click="authenticate">使用会话 Token 登录</a-button>
       </a-card>
     </div>
   </div>
@@ -497,6 +514,7 @@ onMounted(async () => {
         <AdminOperationsPage v-if="['generation_list', 'payment_orders', 'credit_transactions', 'audit_logs'].includes(activeModule)" :token="adminToken" :module-key="activeModule" />
         <AdminManagementPage v-if="['licenses', 'notifications', 'api_logs'].includes(activeModule)" :token="adminToken" :module-key="activeModule" />
         <AdminAccountsPage v-if="activeModule === 'admin_accounts' && currentAdmin?.role === 'owner'" :token="adminToken" />
+        <AdminQualityPage v-if="['security', 'alerts', 'backups', 'task_health', 'data_export'].includes(activeModule)" :token="adminToken" :module-key="activeModule" />
         <template v-if="['inspiration_review', 'content_management'].includes(activeModule)">
           <a-row :gutter="16" class="mb16">
             <a-col :xs="24" :sm="12" :md="6">

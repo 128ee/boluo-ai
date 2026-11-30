@@ -51,6 +51,10 @@ type RuntimeSettings struct {
 	LinuxDoClientSecret        string `json:"linuxdo_client_secret,omitempty"`
 	LinuxDoOAuthEnabled        bool   `json:"linuxdo_oauth_enabled"`
 	OAuthRedirectURL           string `json:"oauth_redirect_url,omitempty"`
+	WeChatOAuthEnabled         bool   `json:"wechat_oauth_enabled"`
+	WeChatAppID                string `json:"wechat_app_id,omitempty"`
+	WeChatAppSecret            string `json:"wechat_app_secret,omitempty"`
+	WeChatOAuthRedirectURL     string `json:"wechat_oauth_redirect_url,omitempty"`
 	LinuxDoCreditPID           string `json:"linuxdo_credit_pid,omitempty"`
 	LinuxDoCreditKey           string `json:"linuxdo_credit_key,omitempty"`
 	LinuxDoCreditNotifyURL     string `json:"linuxdo_credit_notify_url,omitempty"`
@@ -180,6 +184,21 @@ func ValidateRuntimeSettings(settings RuntimeSettings) error {
 	}
 	if settings.Sub2APIEnabled && strings.TrimSpace(settings.Sub2APIKey) == "" && strings.TrimSpace(os.Getenv("SUB2API_API_KEY")) == "" {
 		return errors.New("Sub2API 启用时必须填写 API Key")
+	}
+	if settings.WeChatOAuthEnabled {
+		if strings.TrimSpace(settings.WeChatAppID) == "" && strings.TrimSpace(os.Getenv("WECHAT_APP_ID")) == "" {
+			return errors.New("微信登录启用时必须填写 AppID")
+		}
+		if strings.TrimSpace(settings.WeChatAppSecret) == "" && strings.TrimSpace(os.Getenv("WECHAT_APP_SECRET")) == "" {
+			return errors.New("微信登录启用时必须填写 AppSecret")
+		}
+		redirectURL := strings.TrimSpace(settings.WeChatOAuthRedirectURL)
+		if redirectURL == "" {
+			redirectURL = strings.TrimSpace(settings.OAuthRedirectURL)
+		}
+		if redirectURL == "" && strings.TrimSpace(os.Getenv("WECHAT_OAUTH_REDIRECT_URL")) == "" && strings.TrimSpace(os.Getenv("OAUTH_REDIRECT_URL")) == "" {
+			return errors.New("微信登录启用时必须填写 OAuth 回调地址")
+		}
 	}
 	if settings.RainbowEpayEnabled {
 		if strings.TrimSpace(settings.RainbowEpayBaseURL) == "" || strings.TrimSpace(settings.RainbowEpayPID) == "" {

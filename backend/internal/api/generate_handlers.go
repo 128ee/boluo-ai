@@ -1,13 +1,18 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"google-ai-proxy/internal/db"
@@ -16,24 +21,67 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // updateGenerationFailed 更新生成记录为失败状态并退还钻石
 func updateGenerationFailed(genID uint64, errMsg string, credits int, userID uint64) {
-	result := db.DB.Model(&db.Generation{}).Where("id = ? AND status NOT IN ?", genID, []string{"success", "failed", "expired"}).Updates(map[string]interface{}{
-		"status":     "failed",
-		"error_msg":  errMsg,
-		"updated_at": time.Now(),
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		var generation db.Generation
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&generation, genID).Error; err != nil {
+			return err
+		}
+		if generation.Status == "success" || generation.Status == "failed" || generation.Status == "expired" {
+			return nil
+		}
+		result := tx.Model(&db.Generation{}).Where("id = ? AND status IN ?", genID, []string{"pending", "queued", "running", "generating"}).Updates(map[string]interface{}{
+			"status": "failed", "error_msg": errMsg, "updated_at": time.Now(),
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		if credits <= 0 || generation.UserID != userID {
+			return nil
+		}
+		if err := tx.Model(&db.User{}).Where("id = ?", userID).Update("credits", gorm.Expr("credits + ?", credits)).Error; err != nil {
+			return err
+		}
+		return recordCreditTransaction(tx, userID, credits, CreditTxTypeRefund, "generate", strconv.FormatUint(genID, 10), errMsg)
 	})
-	if result.Error == nil && result.RowsAffected > 0 {
-		refundCredits(userID, credits, "generate-failed-"+strconv.FormatUint(genID, 10))
+	if err != nil {
+		log.Printf("[Generation] 失败结算失败 [记录:%d]: %v", genID, err)
 	}
 }
 
 // downloadImageAsBase64 从 URL 下载图片并转为 base64
 func downloadImageAsBase64(imageURL string) (string, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(imageURL)
+	parsed, err := url.Parse(strings.TrimSpace(imageURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return "", fmt.Errorf("无效的图片 URL")
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("图片主机无法解析")
+		}
+		for _, resolved := range ips {
+			if !isPublicImageIP(resolved.IP) {
+				return nil, fmt.Errorf("图片 URL 不允许访问内网地址")
+			}
+		}
+		return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}}
+	client := &http.Client{Timeout: 30 * time.Second, Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	resp, err := client.Get(parsed.String())
 	if err != nil {
 		return "", err
 	}
@@ -42,13 +90,73 @@ func downloadImageAsBase64(imageURL string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("下载图片失败: status %d", resp.StatusCode)
 	}
+	if mediaType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])); !strings.HasPrefix(mediaType, "image/") {
+		return "", fmt.Errorf("URL 响应不是图片")
+	}
+	const maxImageBytes = 20 << 20
+	if resp.ContentLength > maxImageBytes {
+		return "", fmt.Errorf("图片超过 20 MB 限制")
+	}
 
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
 	if err != nil {
 		return "", err
 	}
+	if len(data) == 0 || len(data) > maxImageBytes {
+		return "", fmt.Errorf("图片大小无效或超过 20 MB 限制")
+	}
 
 	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+func isPublicImageIP(ip net.IP) bool {
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	blocked := []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"}
+	for _, cidr := range blocked {
+		_, subnet, _ := net.ParseCIDR(cidr)
+		if subnet.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func createChargedGeneration(userID uint64, credits int, usage bool, req CreateGenerationRequest, note string) (*db.Generation, int, error) {
+	var generation *db.Generation
+	var balance int
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		var user db.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "credits", "status").First(&user, userID).Error; err != nil {
+			return err
+		}
+		if user.Status != "active" || user.Credits < credits {
+			return ErrInsufficientCredits
+		}
+		updates := map[string]interface{}{"credits": gorm.Expr("credits - ?", credits), "updated_at": time.Now()}
+		if usage {
+			updates["usage_count"] = gorm.Expr("usage_count + 1")
+		}
+		result := tx.Model(&db.User{}).Where("id = ? AND credits >= ? AND status = ?", userID, credits, "active").Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrInsufficientCredits
+		}
+		balance = user.Credits - credits
+		var err error
+		generation, err = CreateGenerationWithTx(tx, userID, req)
+		if err != nil {
+			return err
+		}
+		return recordCreditTransaction(tx, userID, -credits, CreditTxTypeGenerateCost, "generate", strconv.FormatUint(generation.ID, 10), note)
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return generation, balance, nil
 }
 
 // UnifiedGenerate 统一生成接口（支持 image/video/ecommerce）
@@ -131,32 +239,6 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		return
 	}
 
-	// 扣除钻石
-	deductResult := db.DB.Model(&db.User{}).Where("id = ? AND credits >= ?", userID, requiredCredits).
-		Updates(map[string]interface{}{
-			"credits":     gorm.Expr("credits - ?", requiredCredits),
-			"usage_count": gorm.Expr("usage_count + ?", 1),
-			"updated_at":  time.Now(),
-		})
-	if deductResult.Error != nil || deductResult.RowsAffected == 0 {
-		c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
-		return
-	}
-	if err := recordCreditTransaction(
-		db.DB,
-		userID,
-		-requiredCredits,
-		CreditTxTypeGenerateCost,
-		"generate",
-		"",
-		"image generation",
-	); err != nil {
-		refundCredits(userID, requiredCredits, "ledger-write-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "记录钻石流水失败"})
-		return
-	}
-
-	// 创建生成记录
 	params := map[string]interface{}{
 		"model":       model,
 		"mode":        mode,
@@ -175,10 +257,13 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		Status:          "generating",
 		CreditsCost:     requiredCredits,
 	}
-	genRecord, err := CreateGeneration(userID, genReq)
+	genRecord, remainingCredits, err := createChargedGeneration(userID, requiredCredits, true, genReq, "image generation")
 	if err != nil {
-		refundCredits(userID, requiredCredits, "create-record-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建生成记录失败"})
+		if errors.Is(err, ErrInsufficientCredits) {
+			c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "创建生成记录失败"})
+		}
 		return
 	}
 	genID := genRecord.ID
@@ -233,11 +318,15 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		}
 
 		imagesJSON, _ := json.Marshal([]string{outputImageURL})
-		db.DB.Model(&db.Generation{}).Where("id = ?", genID).Updates(map[string]interface{}{
+		dbResult := db.DB.Model(&db.Generation{}).Where("id = ? AND status = ?", genID, "generating").Updates(map[string]interface{}{
 			"images":     string(imagesJSON),
 			"status":     "success",
 			"updated_at": time.Now(),
 		})
+		if dbResult.Error != nil || dbResult.RowsAffected == 0 {
+			log.Printf("图像生成完成状态未更新 [记录:%d] [错误:%v]", genID, dbResult.Error)
+			return
+		}
 
 		log.Printf("图像生成成功 [用户:%d] [记录:%d]", userID, genID)
 	}()
@@ -248,7 +337,7 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		"task_id":           genID,
 		"status":            "generating",
 		"credits_spent":     requiredCredits,
-		"credits_remaining": user.Credits - requiredCredits,
+		"credits_remaining": remainingCredits,
 	}
 
 	logAPICall("/api/generate", req, http.StatusOK, resp, time.Since(startTime), userIDStr)
@@ -317,37 +406,42 @@ func handleUnifiedVideoGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 		return
 	}
 
-	// 扣除钻石
-	deductResult := db.DB.Model(&db.User{}).Where("id = ? AND credits >= ?", userID, requiredCredits).
-		Updates(map[string]interface{}{
-			"credits":    gorm.Expr("credits - ?", requiredCredits),
-			"updated_at": time.Now(),
-		})
-	if deductResult.Error != nil || deductResult.RowsAffected == 0 {
-		c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
+	refImages := []string{}
+	if firstFrame != "" {
+		refImages = append(refImages, firstFrame)
+	}
+	if lastFrame != "" {
+		refImages = append(refImages, lastFrame)
+	}
+	refImages = append(refImages, req.Images...)
+	params := map[string]interface{}{
+		"model": model, "provider": videoProvider.GetProviderName(), "mode": mode,
+		"resolution": resolution, "ratio": ratio, "duration": duration, "generateAudio": generateAudio,
+	}
+	if firstFrame != "" {
+		params["first_frame"] = firstFrame
+	}
+	if lastFrame != "" {
+		params["last_frame"] = lastFrame
+	}
+	genReq := CreateGenerationRequest{Type: "video", Prompt: req.Prompt, ReferenceImages: refImages, Params: params, Status: "generating", CreditsCost: requiredCredits}
+	genRecord, remainingCredits, err := createChargedGeneration(userID, requiredCredits, false, genReq, "video generation")
+	if err != nil {
+		if errors.Is(err, ErrInsufficientCredits) {
+			c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "创建视频任务失败"})
+		}
 		return
 	}
-	if err := recordCreditTransaction(
-		db.DB,
-		userID,
-		-requiredCredits,
-		CreditTxTypeGenerateCost,
-		"generate",
-		"",
-		"video generation",
-	); err != nil {
-		refundCredits(userID, requiredCredits, "ledger-write-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "记录钻石流水失败"})
-		return
-	}
+	genID := genRecord.ID
 
 	// 下载首帧/尾帧
 	var firstFrameBase64, lastFrameBase64 string
-	var err error
 	if firstFrame != "" {
 		firstFrameBase64, err = downloadImageAsBase64(firstFrame)
 		if err != nil {
-			refundCredits(userID, requiredCredits, "download-first-frame-failed")
+			updateGenerationFailed(genID, "获取首帧图片失败", requiredCredits, userID)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取首帧图片失败"})
 			return
 		}
@@ -355,7 +449,7 @@ func handleUnifiedVideoGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 	if lastFrame != "" {
 		lastFrameBase64, err = downloadImageAsBase64(lastFrame)
 		if err != nil {
-			refundCredits(userID, requiredCredits, "download-last-frame-failed")
+			updateGenerationFailed(genID, "获取尾帧图片失败", requiredCredits, userID)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取尾帧图片失败"})
 			return
 		}
@@ -391,61 +485,23 @@ func handleUnifiedVideoGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 	})
 
 	if err != nil {
-		refundCredits(userID, requiredCredits, "provider-create-failed")
+		updateGenerationFailed(genID, "视频服务创建任务失败", requiredCredits, userID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-
-	// 创建 Generation 记录
-	refImages := []string{}
-	if firstFrame != "" {
-		refImages = append(refImages, firstFrame)
-	}
-	if lastFrame != "" {
-		refImages = append(refImages, lastFrame)
-	}
-	refImages = append(refImages, req.Images...)
-	params := map[string]interface{}{
-		"model":         model,
-		"provider":      videoProvider.GetProviderName(),
-		"mode":          mode,
-		"resolution":    resolution,
-		"ratio":         ratio,
-		"duration":      duration,
-		"generateAudio": generateAudio,
-	}
-	if firstFrame != "" {
-		params["first_frame"] = firstFrame
-	}
-	if lastFrame != "" {
-		params["last_frame"] = lastFrame
-	}
-	genReq := CreateGenerationRequest{
-		Type:            "video",
-		Prompt:          req.Prompt,
-		ReferenceImages: refImages,
-		Params:          params,
-		Status:          "queued",
-		CreditsCost:     requiredCredits,
-		TaskID:          &result.TaskID,
-	}
-	genRecord, err := CreateGeneration(userID, genReq)
-	if err != nil {
-		refundCredits(userID, requiredCredits, "video-save-record-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存任务记录失败"})
+	updateResult := db.DB.Model(&db.Generation{}).Where("id = ? AND status = ?", genID, "generating").Updates(map[string]interface{}{"task_id": result.TaskID, "status": "queued", "updated_at": time.Now()})
+	if updateResult.Error != nil || updateResult.RowsAffected == 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "任务已被终止或无法保存服务商任务编号"})
 		return
 	}
-
-	db.DB.First(user, userID)
-
-	log.Printf("[Video] 任务创建成功 [用户:%d] [内部ID:%d] [服务商ID:%s]", userID, genRecord.ID, result.TaskID)
+	log.Printf("[Video] 任务创建成功 [用户:%d] [内部ID:%d] [服务商ID:%s]", userID, genID, result.TaskID)
 
 	resp := gin.H{
-		"task_id":           genRecord.ID,
+		"task_id":           genID,
 		"provider_task_id":  result.TaskID,
 		"status":            "queued",
 		"credits_spent":     requiredCredits,
-		"credits_remaining": user.Credits,
+		"credits_remaining": remainingCredits,
 	}
 
 	userIDStr := strconv.FormatUint(userID, 10)
@@ -507,31 +563,6 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 		return
 	}
 
-	// 扣除钻石
-	deductResult := db.DB.Model(&db.User{}).Where("id = ? AND credits >= ?", userID, requiredCredits).
-		Updates(map[string]interface{}{
-			"credits":     gorm.Expr("credits - ?", requiredCredits),
-			"usage_count": gorm.Expr("usage_count + ?", 1),
-			"updated_at":  time.Now(),
-		})
-	if deductResult.Error != nil || deductResult.RowsAffected == 0 {
-		c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
-		return
-	}
-	if err := recordCreditTransaction(
-		db.DB,
-		userID,
-		-requiredCredits,
-		CreditTxTypeGenerateCost,
-		"generate",
-		"",
-		"ecommerce generation",
-	); err != nil {
-		refundCredits(userID, requiredCredits, "ledger-write-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "记录钻石流水失败"})
-		return
-	}
-
 	modelID := req.Model
 	if modelID == "" {
 		modelID = DefaultEcommerceModel
@@ -543,7 +574,6 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 		url, err := storage.UploadBase64Image(img, userIDStr, "ecommerce-input")
 		if err != nil {
 			log.Printf("[电商中心] 上传输入图片 %d 失败: %v", i+1, err)
-			refundCredits(userID, requiredCredits, "ecommerce-upload-input-failed")
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "上传图片失败"})
 			return
 		}
@@ -569,10 +599,13 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 		Status:          "generating",
 		CreditsCost:     requiredCredits,
 	}
-	genRecord, err := CreateGeneration(userID, genReq)
+	genRecord, remainingCredits, err := createChargedGeneration(userID, requiredCredits, true, genReq, "ecommerce generation")
 	if err != nil {
-		refundCredits(userID, requiredCredits, "ecommerce-create-record-failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建生成记录失败"})
+		if errors.Is(err, ErrInsufficientCredits) {
+			c.JSON(http.StatusPaymentRequired, gin.H{"error": "钻石不足或扣费失败"})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "创建生成记录失败"})
+		}
 		return
 	}
 	genID := genRecord.ID
@@ -616,17 +649,33 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 		}
 
 		actualCreditsSpent := GetEcommerceCredits(imageSize, len(outputURLs))
-		if refundAmount := requiredCredits - actualCreditsSpent; refundAmount > 0 {
-			refundCredits(userID, refundAmount, "ecommerce-partial-refund")
-		}
-
 		outputImagesJSON, _ := json.Marshal(outputURLs)
-		db.DB.Model(&db.Generation{}).Where("id = ?", genID).Updates(map[string]interface{}{
-			"images":       string(outputImagesJSON),
-			"credits_cost": actualCreditsSpent,
-			"status":       "success",
-			"updated_at":   time.Now(),
+		settleErr := db.DB.Transaction(func(tx *gorm.DB) error {
+			var generation db.Generation
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&generation, genID).Error; err != nil {
+				return err
+			}
+			if generation.Status != "generating" {
+				return nil
+			}
+			if err := tx.Model(&db.Generation{}).Where("id = ? AND status = ?", genID, "generating").Updates(map[string]interface{}{
+				"images": string(outputImagesJSON), "credits_cost": actualCreditsSpent, "status": "success", "updated_at": time.Now(),
+			}).Error; err != nil {
+				return err
+			}
+			refundAmount := generation.CreditsCost - actualCreditsSpent
+			if refundAmount <= 0 {
+				return nil
+			}
+			if err := tx.Model(&db.User{}).Where("id = ?", generation.UserID).Update("credits", gorm.Expr("credits + ?", refundAmount)).Error; err != nil {
+				return err
+			}
+			return recordCreditTransaction(tx, generation.UserID, refundAmount, CreditTxTypeRefund, "generate", strconv.FormatUint(genID, 10), "ecommerce partial refund")
 		})
+		if settleErr != nil {
+			log.Printf("[电商中心] 完成结算失败 [记录:%d] [错误:%v]", genID, settleErr)
+			return
+		}
 
 		log.Printf("[电商中心] 生成成功 [用户:%d] [记录:%d]: 输出%d张", userID, genID, len(outputURLs))
 	}()
@@ -637,7 +686,7 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 		"task_id":           genID,
 		"status":            "generating",
 		"credits_spent":     requiredCredits,
-		"credits_remaining": user.Credits - requiredCredits,
+		"credits_remaining": remainingCredits,
 	}
 
 	logAPICall("/api/generate", req, http.StatusAccepted, resp, time.Since(startTime), userIDStr)

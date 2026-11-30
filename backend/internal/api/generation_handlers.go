@@ -163,6 +163,11 @@ func GetGeneration(c *gin.Context) {
 
 // CreateGeneration creates a generation row used by /api/generate async workflow.
 func CreateGeneration(userID uint64, req CreateGenerationRequest) (*db.Generation, error) {
+	return CreateGenerationWithTx(db.DB, userID, req)
+}
+
+// CreateGenerationWithTx writes a generation through the caller's transaction.
+func CreateGenerationWithTx(tx *gorm.DB, userID uint64, req CreateGenerationRequest) (*db.Generation, error) {
 	refImagesJSON := "[]"
 	if len(req.ReferenceImages) > 0 {
 		if b, err := json.Marshal(req.ReferenceImages); err == nil {
@@ -203,7 +208,7 @@ func CreateGeneration(userID uint64, req CreateGenerationRequest) (*db.Generatio
 		TaskID:          req.TaskID,
 	}
 
-	if err := db.DB.Create(&gen).Error; err != nil {
+	if err := tx.Create(&gen).Error; err != nil {
 		return nil, err
 	}
 

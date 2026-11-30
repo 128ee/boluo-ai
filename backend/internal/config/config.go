@@ -106,6 +106,17 @@ func GetOAuthRedirectURL() string {
 	return getConfiguredString(GetRuntimeSettings().OAuthRedirectURL, "OAUTH_REDIRECT_URL")
 }
 
+func IsWeChatOAuthEnabled() bool { return GetRuntimeSettings().WeChatOAuthEnabled }
+func GetWeChatAppID() string {
+	return getConfiguredString(GetRuntimeSettings().WeChatAppID, "WECHAT_APP_ID")
+}
+func GetWeChatAppSecret() string {
+	return getConfiguredString(GetRuntimeSettings().WeChatAppSecret, "WECHAT_APP_SECRET")
+}
+func GetWeChatOAuthRedirectURL() string {
+	return defaultString(getConfiguredString(GetRuntimeSettings().WeChatOAuthRedirectURL, "WECHAT_OAUTH_REDIRECT_URL"), GetOAuthRedirectURL())
+}
+
 // GetLinuxDoCreditPID 获取 Linux.do Credit 商户 ID。
 func GetLinuxDoCreditPID() string {
 	return getConfiguredString(GetRuntimeSettings().LinuxDoCreditPID, "LINUXDO_CREDIT_PID")
