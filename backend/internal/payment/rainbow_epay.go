@@ -34,7 +34,7 @@ func (p *RainbowEpayProvider) CreatePayment(order *db.PaymentOrder) (*PaymentRes
 		"out_trade_no": order.OrderNo,
 		"notify_url":   config.GetRainbowEpayNotifyURL(),
 		"return_url":   config.GetRainbowEpayReturnURL(),
-		"name":         fmt.Sprintf("小野AI %s - %d 钻石", order.PlanName, order.Diamonds),
+		"name":         fmt.Sprintf("菠萝AI %s - %d 钻石", order.PlanName, order.Diamonds),
 		"money":        order.Amount,
 	}
 	params["sign"] = sign(params, key)

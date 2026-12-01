@@ -59,7 +59,7 @@ const retry = () => {
 <template>
   <div class="oauth-callback">
     <div class="callback-card">
-      <img src="/images/icon.png" alt="小野 AI" class="logo" />
+      <img src="/images/icon.png" alt="菠萝 AI" class="logo" />
 
       <template v-if="status === 'loading'">
         <div class="spinner"></div>

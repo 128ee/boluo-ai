@@ -353,7 +353,7 @@ func createWeChatOAuthUser(info *weChatUser) (db.User, error) {
 			return db.User{}, fmt.Errorf("create credit tx failed: %w", err)
 		}
 	}
-	notification := db.UserNotification{UserID: user.ID, BizKey: fmt.Sprintf("welcome_%d", user.ID), Title: "欢迎来到 小野 AI", Summary: fmt.Sprintf("注册成功！你已获得 %d 钻石，每日签到可免费领取更多钻石。", registrationGift), Content: fmt.Sprintf("Hi，欢迎加入 小野 AI！\n\n你已获得 %d 颗钻石作为新人礼物，可以立即开始 AI 创作。", registrationGift), CreatedAt: now, UpdatedAt: now}
+	notification := db.UserNotification{UserID: user.ID, BizKey: fmt.Sprintf("welcome_%d", user.ID), Title: "欢迎来到 菠萝 AI", Summary: fmt.Sprintf("注册成功！你已获得 %d 钻石，每日签到可免费领取更多钻石。", registrationGift), Content: fmt.Sprintf("Hi，欢迎加入 菠萝 AI！\n\n你已获得 %d 颗钻石作为新人礼物，可以立即开始 AI 创作。", registrationGift), CreatedAt: now, UpdatedAt: now}
 	if err := tx.Create(&notification).Error; err != nil {
 		tx.Rollback()
 		return db.User{}, fmt.Errorf("create notification failed: %w", err)
@@ -472,9 +472,9 @@ func createOAuthUser(linuxDoID string, info *linuxDoUser) (db.User, error) {
 	notification := db.UserNotification{
 		UserID:    user.ID,
 		BizKey:    fmt.Sprintf("welcome_%d", user.ID),
-		Title:     "欢迎来到 小野 AI",
+		Title:     "欢迎来到 菠萝 AI",
 		Summary:   fmt.Sprintf("注册成功！你已获得 %d 钻石，每日签到可免费领取更多钻石。", registrationGift),
-		Content:   fmt.Sprintf("Hi，欢迎加入 小野 AI！\n\n你已获得 %d 颗钻石作为新人礼物，可以立即开始 AI 创作。\n\n每日签到即可领取更多钻石，连续签到奖励更多！", registrationGift),
+		Content:   fmt.Sprintf("Hi，欢迎加入 菠萝 AI！\n\n你已获得 %d 颗钻石作为新人礼物，可以立即开始 AI 创作。\n\n每日签到即可领取更多钻石，连续签到奖励更多！", registrationGift),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}

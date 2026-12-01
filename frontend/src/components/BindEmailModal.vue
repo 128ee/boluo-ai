@@ -108,8 +108,8 @@ const handleKeyDown = (e) => {
       <!-- Header -->
       <div class="auth-header">
         <div class="auth-brand">
-          <img src="/images/icon.png" alt="小野 AI" class="logo-icon" />
-          <h1>小野 AI</h1>
+          <img src="/images/icon.png" alt="菠萝 AI" class="logo-icon" />
+          <h1>菠萝 AI</h1>
         </div>
         <p class="subtitle">{{ $t('bind.title') }}</p>
       </div>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,12 @@ func main() {
 	adminapi.StartAlertEvaluator()
 
 	r := gin.Default()
+	// Bound every request body so malformed JSON or multipart uploads cannot
+	// exhaust process memory before an endpoint-specific validation runs.
+	r.Use(func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 110<<20)
+		c.Next()
+	})
 
 	corsConfig := cors.DefaultConfig()
 	corsOrigins := config.GetCORSOrigins()

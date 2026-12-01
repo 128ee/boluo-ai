@@ -2,10 +2,12 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,9 +51,34 @@ func FetchSub2APIModels() ([]config.ModelConfig, error) {
 		if name == "" {
 			name = id
 		}
-		models = append(models, config.ModelConfig{ID: id, Name: name, Provider: "sub2api", Enabled: false, Modalities: []string{"chat"}})
+		models = append(models, config.ModelConfig{ID: id, Name: name, Provider: "sub2api", Enabled: false, Modalities: inferSub2APIModalities(id, name)})
 	}
 	return models, nil
+}
+
+// inferSub2APIModalities provides useful defaults for the admin model selector.
+// The admin can still adjust the detected capabilities before saving the catalog.
+func inferSub2APIModalities(values ...string) []string {
+	text := strings.ToLower(strings.Join(values, " "))
+	modalities := []string{"chat"}
+	imageHints := []string{"image", "imagen", "seedream", "dall-e", "flux", "nanobanana", "midjourney", "stable-diffusion"}
+	videoHints := []string{"video", "veo", "sora", "seedance", "kling", "hailuo", "wan2", "wan-"}
+	if containsAny(text, imageHints) {
+		modalities = append(modalities, "image")
+	}
+	if containsAny(text, videoHints) {
+		modalities = append(modalities, "video")
+	}
+	return modalities
+}
+
+func containsAny(value string, hints []string) bool {
+	for _, hint := range hints {
+		if strings.Contains(value, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 func init() {
@@ -278,7 +305,20 @@ func sub2APICall(method, endpoint string, payload interface{}) ([]byte, error) {
 }
 
 func downloadImageData(imageURL string) (string, string, error) {
-	resp, err := (&http.Client{Timeout: 120 * time.Second}).Get(imageURL)
+	parsed, err := url.Parse(strings.TrimSpace(imageURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return "", "", fmt.Errorf("invalid Sub2API image URL")
+	}
+	if err := validatePublicHost(parsed.Hostname()); err != nil {
+		return "", "", err
+	}
+	client := &http.Client{Timeout: 120 * time.Second, Transport: &http.Transport{DialContext: publicDialContext}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many Sub2API image redirects")
+		}
+		return validatePublicHost(req.URL.Hostname())
+	}}
+	resp, err := client.Get(parsed.String())
 	if err != nil {
 		return "", "", err
 	}
@@ -286,15 +326,59 @@ func downloadImageData(imageURL string) (string, string, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", "", fmt.Errorf("下载 Sub2API 图片失败 (状态码 %d)", resp.StatusCode)
 	}
-	data, err := io.ReadAll(resp.Body)
+	const maxImageBytes = 20 << 20
+	if resp.ContentLength > maxImageBytes {
+		return "", "", fmt.Errorf("Sub2API image exceeds 20 MB limit")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageBytes+1))
 	if err != nil {
 		return "", "", err
+	}
+	if len(data) == 0 || len(data) > maxImageBytes {
+		return "", "", fmt.Errorf("Sub2API image exceeds 20 MB limit")
 	}
 	mimeType := resp.Header.Get("Content-Type")
 	if mimeType == "" {
 		mimeType = "image/png"
+	} else if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+		return "", "", fmt.Errorf("Sub2API response is not an image")
 	}
 	return base64.StdEncoding.EncodeToString(data), mimeType, nil
+}
+
+func publicDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ip, err := lookupPublicIP(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+}
+
+func validatePublicHost(host string) error {
+	return validatePublicHostWithContext(context.Background(), host)
+}
+
+func validatePublicHostWithContext(ctx context.Context, host string) error {
+	_, err := lookupPublicIP(ctx, host)
+	return err
+}
+
+func lookupPublicIP(ctx context.Context, host string) (net.IP, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return nil, fmt.Errorf("remote host cannot be resolved")
+	}
+	for _, resolved := range ips {
+		ip := resolved.IP
+		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+			return nil, fmt.Errorf("remote host resolves to a private address")
+		}
+	}
+	return ips[0].IP, nil
 }
 
 func firstString(data map[string]interface{}, keys ...string) string {

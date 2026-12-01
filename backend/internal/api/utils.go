@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"regexp"
@@ -162,6 +163,30 @@ func recordCreditTransaction(tx *gorm.DB, userID uint64, delta int, txType, sour
 		CreatedAt:    time.Now(),
 	}
 	return tx.Create(&record).Error
+}
+
+// deductCreditsWithLedger deducts credits and writes the corresponding ledger
+// entry in one transaction. This prevents a process interruption between the
+// balance update and ledger write from creating an unreconcilable account.
+func deductCreditsWithLedger(userID uint64, credits int, txType, source, note string) error {
+	if credits <= 0 {
+		return nil
+	}
+	return db.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&db.User{}).
+			Where("id = ? AND status = ? AND credits >= ?", userID, "active", credits).
+			Updates(map[string]interface{}{
+				"credits":    gorm.Expr("credits - ?", credits),
+				"updated_at": time.Now(),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return errors.New("钻石不足或扣费失败")
+		}
+		return recordCreditTransaction(tx, userID, -credits, txType, source, "", note)
+	})
 }
 
 func parseRefundSource(reason string) (string, string, string) {

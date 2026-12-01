@@ -12,11 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"google-ai-proxy/internal/config"
-	"google-ai-proxy/internal/db"
-
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+	"google-ai-proxy/internal/config"
 )
 
 const (
@@ -122,29 +119,7 @@ func deductReversePromptCredits(userID uint64, currentCredits, requiredCredits i
 	if currentCredits < requiredCredits {
 		return errors.New("钻石不足")
 	}
-
-	updateResult := db.DB.Model(&db.User{}).Where("id = ? AND credits >= ?", userID, requiredCredits).
-		Updates(map[string]interface{}{
-			"credits":    gorm.Expr("credits - ?", requiredCredits),
-			"updated_at": time.Now(),
-		})
-	if updateResult.Error != nil || updateResult.RowsAffected == 0 {
-		return errors.New("钻石不足或扣费失败")
-	}
-
-	if err := recordCreditTransaction(
-		db.DB,
-		userID,
-		-requiredCredits,
-		CreditTxTypeReversePromptCost,
-		"reverse_prompt",
-		"",
-		"图片反推提示词",
-	); err != nil {
-		refundCredits(userID, requiredCredits, "reverse-prompt-ledger-write-failed")
-		return errors.New("记录钻石流水失败")
-	}
-	return nil
+	return deductCreditsWithLedger(userID, requiredCredits, CreditTxTypeReversePromptCost, "reverse_prompt", "图片反推提示词")
 }
 
 type volcengineChatRequest struct {

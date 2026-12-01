@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"math"
+	"math/big"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -48,12 +48,9 @@ func generateOrderNo() string {
 
 // amountsEqual compares two money amount strings numerically (e.g. "10" == "10.00").
 func amountsEqual(a, b string) bool {
-	fa, errA := strconv.ParseFloat(a, 64)
-	fb, errB := strconv.ParseFloat(b, 64)
-	if errA != nil || errB != nil {
-		return a == b
-	}
-	return math.Abs(fa-fb) < 0.001
+	amountA, okA := new(big.Rat).SetString(a)
+	amountB, okB := new(big.Rat).SetString(b)
+	return okA && okB && amountA.Cmp(amountB) == 0
 }
 
 // CreatePaymentOrder handles POST /api/user/payment/create

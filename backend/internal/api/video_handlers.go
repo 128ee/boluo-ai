@@ -33,7 +33,7 @@ func StartVideoTaskPoller() {
 func pollPendingVideoTasks() {
 	var generations []db.Generation
 	if err := db.DB.Where("type = ? AND status IN ?", "video", []string{"queued", "running", "pending"}).
-		Find(&generations).Error; err != nil {
+		Order("updated_at ASC").Limit(100).Find(&generations).Error; err != nil {
 		log.Printf("[VideoPoller] 查询待处理任务失败: %v", err)
 		return
 	}
@@ -41,8 +41,13 @@ func pollPendingVideoTasks() {
 		return
 	}
 	log.Printf("[VideoPoller] 发现 %d 个待处理任务", len(generations))
+	semaphore := make(chan struct{}, 10)
 	for i := range generations {
-		go processVideoGeneration(&generations[i])
+		semaphore <- struct{}{}
+		go func(gen *db.Generation) {
+			defer func() { <-semaphore }()
+			processVideoGeneration(gen)
+		}(&generations[i])
 	}
 }
 
@@ -152,6 +157,14 @@ func processVideoGeneration(gen *db.Generation) {
 			}
 		}
 		needUpdate = true
+	}
+	if statusResult.Status == "succeeded" && statusResult.VideoURL == "" {
+		log.Printf("[VideoPoller] 服务商报告成功但没有视频地址 [task:%s]", taskID)
+		return
+	}
+	if statusResult.Status == "expired" {
+		updateGenerationFailed(gen.ID, "视频服务商任务已过期，已自动退还钻石", gen.CreditsCost, gen.UserID)
+		return
 	}
 
 	// 失败：记录错误信息

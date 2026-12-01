@@ -376,8 +376,8 @@ const handleOAuthLogin = async (provider) => {
       <!-- Header -->
       <div class="auth-header">
         <div class="auth-brand">
-          <img src="/images/icon.png" alt="小野 AI" class="logo-icon" />
-          <h1>小野 AI</h1>
+          <img src="/images/icon.png" alt="菠萝 AI" class="logo-icon" />
+          <h1>菠萝 AI</h1>
         </div>
         <p class="subtitle">
           {{ mode === 'redeem' ? $t('auth.redeemDiamonds') : mode === 'register' ? $t('auth.createAccount') : mode === 'reset' ? $t('auth.resetPassword') : $t('auth.welcomeBack') }}

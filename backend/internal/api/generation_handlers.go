@@ -365,11 +365,13 @@ func dbGenerationToResponse(gen db.Generation, shareID string) GenerationRespons
 
 // StartGenerationCleanup keeps generations durable and only clears stale operational data.
 func StartGenerationCleanup() {
+	recoverStaleNonVideoGenerations()
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
 		for {
 			<-ticker.C
+			recoverStaleNonVideoGenerations()
 
 			failedCutoff := time.Now().Add(-30 * 24 * time.Hour)
 			result := db.DB.Where("status = ? AND created_at < ?", "failed", failedCutoff).Delete(&db.Generation{})
@@ -386,4 +388,22 @@ func StartGenerationCleanup() {
 	}()
 
 	log.Println("[Cleanup Worker] running hourly: keep successful generations, delete failed generations after 30 days, delete API logs after 3 days")
+}
+
+// recoverStaleNonVideoGenerations refunds image/e-commerce tasks that were
+// left in-flight by a process restart or an unrecovered goroutine panic.
+func recoverStaleNonVideoGenerations() {
+	cutoff := time.Now().Add(-30 * time.Minute)
+	var generations []db.Generation
+	if err := db.DB.Where("type <> ? AND status = ? AND created_at < ?", "video", "generating", cutoff).
+		Order("created_at ASC").Limit(200).Find(&generations).Error; err != nil {
+		log.Printf("[Generation Recovery] 查询悬挂任务失败: %v", err)
+		return
+	}
+	for i := range generations {
+		updateGenerationFailed(generations[i].ID, "任务因服务重启或执行异常超时，已自动退还钻石", generations[i].CreditsCost, generations[i].UserID)
+	}
+	if len(generations) > 0 {
+		log.Printf("[Generation Recovery] 已处理 %d 个悬挂非视频任务", len(generations))
+	}
 }

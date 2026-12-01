@@ -112,7 +112,7 @@ const handleStart = () => {
       <div class="nav-container">
         <div class="nav-brand">
           <img src="/images/icon.png" alt="" class="brand-icon" />
-          <span class="brand-text">小野 AI</span>
+          <span class="brand-text">菠萝 AI</span>
         </div>
         <div class="nav-links">
           <a href="#features" class="nav-link">{{ $t('landing.navFeatures') }}</a>

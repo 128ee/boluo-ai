@@ -270,6 +270,12 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 
 	// 后台生成
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("图像生成异常 [记录:%d]: %v", genID, recovered)
+				updateGenerationFailed(genID, "生成任务发生内部错误", requiredCredits, userID)
+			}
+		}()
 		inputBase64s := make([]string, 0, len(req.Images))
 		for i, imgURL := range req.Images {
 			base64Data, err := downloadImageAsBase64(imgURL)
@@ -491,6 +497,7 @@ func handleUnifiedVideoGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 	}
 	updateResult := db.DB.Model(&db.Generation{}).Where("id = ? AND status = ?", genID, "generating").Updates(map[string]interface{}{"task_id": result.TaskID, "status": "queued", "updated_at": time.Now()})
 	if updateResult.Error != nil || updateResult.RowsAffected == 0 {
+		updateGenerationFailed(genID, "保存视频服务商任务失败，已自动退还钻石", requiredCredits, userID)
 		c.JSON(http.StatusConflict, gin.H{"error": "任务已被终止或无法保存服务商任务编号"})
 		return
 	}
@@ -612,6 +619,12 @@ func handleUnifiedEcommerceGenerate(c *gin.Context, userID uint64, req UnifiedGe
 
 	// 后台生成
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Printf("电商组图生成异常 [记录:%d]: %v", genID, recovered)
+				updateGenerationFailed(genID, "生成任务发生内部错误", requiredCredits, userID)
+			}
+		}()
 		generator, err := provider.Get(modelID)
 		if err != nil {
 			updateGenerationFailed(genID, "模型加载失败", requiredCredits, userID)

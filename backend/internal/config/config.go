@@ -171,7 +171,7 @@ func GetSMTPFromEmail() string {
 	return defaultString(getConfiguredString(GetRuntimeSettings().SMTPFromEmail, "SMTP_FROM_EMAIL"), GetSMTPUser())
 }
 func GetSMTPFromName() string {
-	return defaultString(getConfiguredString(GetRuntimeSettings().SMTPFromName, "SMTP_FROM_NAME"), "小野 AI")
+	return defaultString(getConfiguredString(GetRuntimeSettings().SMTPFromName, "SMTP_FROM_NAME"), "菠萝 AI")
 }
 func GetOSSEndpoint() string {
 	return getConfiguredString(GetRuntimeSettings().OSSEndpoint, "OSS_ENDPOINT")

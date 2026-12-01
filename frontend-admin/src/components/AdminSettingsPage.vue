@@ -10,6 +10,8 @@ const props = defineProps({
 const loading = ref(false)
 const saving = ref(false)
 const testing = ref('')
+const syncingModels = ref(false)
+const modelCatalog = ref([])
 const secretsSet = reactive({})
 const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, smtp: false, oauth: false, wechat: false, credit: false, rainbow: false })
 const clearStorageSecret = ref(false)
@@ -56,6 +58,28 @@ async function loadSettings() {
   } finally { loading.value = false }
 }
 
+async function loadModelCatalog() {
+  try {
+    const { data } = await axios.get('/api/admin/models', { headers: headers() })
+    modelCatalog.value = data.models || []
+  } catch (error) {
+    message.error(error.response?.data?.error || '加载已同步模型失败')
+  }
+}
+
+async function syncModelCatalog() {
+  syncingModels.value = true
+  try {
+    const { data } = await axios.post('/api/admin/models/sync', {}, { headers: headers() })
+    modelCatalog.value = data.models || []
+    message.success(`已同步 ${modelCatalog.value.length} 个模型`)
+  } catch (error) {
+    message.error(error.response?.data?.error || '同步 Sub2API 模型失败')
+  } finally {
+    syncingModels.value = false
+  }
+}
+
 async function saveSettings() {
   saving.value = true
   try {
@@ -94,7 +118,10 @@ async function saveSettings() {
   } finally { saving.value = false }
 }
 
-onMounted(loadSettings)
+onMounted(() => {
+  loadSettings()
+  loadModelCatalog()
+})
 </script>
 
 <template>
@@ -138,16 +165,26 @@ onMounted(loadSettings)
                 <a-form-item label="启用 Sub2API"><a-switch v-model:checked="settings.sub2api_enabled" /></a-form-item>
                 <a-form-item label="中转站 Base URL"><a-input v-model:value="settings.sub2api_base_url" placeholder="https://你的中转站域名" /></a-form-item>
                 <a-form-item label="API Key"><a-input-password v-model:value="settings.sub2api_api_key" :placeholder="secretsSet.sub2api_api_key ? '已配置，留空保持不变' : '填写 API Key'" /><a-checkbox v-if="secretsSet.sub2api_api_key" v-model:checked="clearKeys.sub2api">清除已保存密钥</a-checkbox></a-form-item>
-                <a-form-item label="图片模型"><a-input v-model:value="settings.sub2api_image_model" placeholder="图片模型名称" /></a-form-item>
+                <a-form-item label="图片模型">
+                  <a-select v-model:value="settings.sub2api_image_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择图片模型">
+                    <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('image'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
+                  </a-select>
+                </a-form-item>
                 <a-form-item label="图片生成路径"><a-input v-model:value="settings.sub2api_image_endpoint" placeholder="/v1/images/generations" /></a-form-item>
-                <a-form-item label="视频模型"><a-input v-model:value="settings.sub2api_video_model" placeholder="视频模型名称" /></a-form-item>
+                <a-form-item label="视频模型">
+                  <a-select v-model:value="settings.sub2api_video_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择视频模型">
+                    <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('video'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
+                  </a-select>
+                </a-form-item>
                 <a-form-item label="创建视频任务路径"><a-input v-model:value="settings.sub2api_video_endpoint" placeholder="/v1/videos" /></a-form-item>
                 <a-form-item label="查询视频状态路径"><a-input v-model:value="settings.sub2api_video_status_endpoint" placeholder="/v1/videos/{id}" /></a-form-item>
-                <a-button :loading="testing === 'sub2api'" @click="testIntegration('sub2api')">测试接口</a-button>
+                <a-space>
+                  <a-button :loading="syncingModels" @click="syncModelCatalog">同步 Sub2API 模型</a-button>
+                  <a-button :loading="testing === 'sub2api'" @click="testIntegration('sub2api')">测试接口</a-button>
+                </a-space>
               </a-col>
               <a-col :xs="24" :xl="12"><h3>图片模型计费</h3>
-                <a-alert type="info" show-icon message="按模型和尺寸设置扣除钻石" description="留空使用系统默认价格。示例：{&quot;gemini-3-pro-image-preview&quot;:{&quot;1K&quot;:10,&quot;2K&quot;:12}}" />
-                <a-form-item label="图片计费 JSON"><a-textarea v-model:value="settings.image_pricing_json" :rows="8" placeholder='{"gemini-3-pro-image-preview":{"1K":10,"2K":12}}' /></a-form-item>
+                <a-alert type="info" show-icon message="图片模型按尺寸设置单张钻石价格" description="同步后到“模型与定价”启用图片模型并填写 1K、2K、4K 单价，保存后返回此处选择模型。前台会按选择的尺寸扣费。" />
               </a-col>
             </a-row>
             <a-button type="primary" :loading="saving" @click="saveSettings">保存接口设置</a-button>

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +25,11 @@ var client *oss.Client
 var bucket *oss.Bucket
 var bucketName string
 var publicDomain string
+
+const (
+	maxStoredImageBytes = 20 << 20
+	maxStoredVideoBytes = 512 << 20
+)
 
 // InitOSS initializes the Aliyun OSS client using environment variable credentials
 func InitOSS() error {
@@ -111,6 +118,9 @@ func UploadImageData(imageData []byte, licenseID string, directory string) (stri
 	if bucket == nil {
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
+	if len(imageData) == 0 || len(imageData) > maxStoredImageBytes {
+		return "", fmt.Errorf("图片大小无效或超过 20 MB 限制")
+	}
 
 	// Generate unique filename with random suffix to prevent collision
 	timestamp := time.Now().UnixNano() / 1e6 // milliseconds
@@ -140,6 +150,10 @@ func UploadBase64Image(base64Data string, licenseID string, directory string) (s
 	if bucket == nil {
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
+	// Reject obviously oversized payloads before allocating the decoded buffer.
+	if len(strings.TrimSpace(base64Data)) > ((maxStoredImageBytes+2)/3)*4+16 {
+		return "", fmt.Errorf("图片超过 20 MB 限制")
+	}
 
 	// Decode base64 to binary
 	imageData, err := base64.StdEncoding.DecodeString(base64Data)
@@ -159,6 +173,9 @@ func UploadVideoData(videoData []byte, userID string, extension string) (string,
 	}
 	if len(videoData) == 0 {
 		return "", fmt.Errorf("video data is empty")
+	}
+	if len(videoData) > maxStoredVideoBytes {
+		return "", fmt.Errorf("video data exceeds 512 MB limit")
 	}
 
 	ext := strings.ToLower(strings.TrimSpace(extension))
@@ -199,15 +216,28 @@ func DownloadAndUploadVideo(videoURL string, userID string, headers ...map[strin
 	if bucket == nil {
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
-	log.Printf("downloading video: %s", videoURL)
+	parsed, err := url.Parse(strings.TrimSpace(videoURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return "", fmt.Errorf("invalid video URL")
+	}
+	if err := validatePublicHost(parsed.Hostname()); err != nil {
+		return "", err
+	}
+	log.Printf("downloading video: %s", parsed.String())
 	// 下载视频（Google 等需要代理的 URL 自动走代理）
-	client := &http.Client{Timeout: 300 * time.Second}
+	transport := &http.Transport{DialContext: publicDialContext}
+	client := &http.Client{Timeout: 300 * time.Second, Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many video download redirects")
+		}
+		return validatePublicHost(req.URL.Hostname())
+	}}
 	if proxy := os.Getenv("HTTP_PROXY"); proxy != "" {
 		if proxyURL, err := url.Parse(proxy); err == nil {
-			client.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+			client.Transport = &http.Transport{Proxy: http.ProxyURL(proxyURL), DialContext: publicDialContext}
 		}
 	}
-	req, err := http.NewRequest("GET", videoURL, nil)
+	req, err := http.NewRequest("GET", parsed.String(), nil)
 	if err != nil {
 		return "", fmt.Errorf("创建下载请求失败: %v", err)
 	}
@@ -228,10 +258,16 @@ func DownloadAndUploadVideo(videoURL string, userID string, headers ...map[strin
 	}
 
 	// 读取视频数据
-	videoData, err := io.ReadAll(resp.Body)
+	if resp.ContentLength > maxStoredVideoBytes {
+		return "", fmt.Errorf("downloaded video exceeds 512 MB limit")
+	}
+	videoData, err := io.ReadAll(io.LimitReader(resp.Body, maxStoredVideoBytes+1))
 	if err != nil {
 		log.Printf("读取视频数据失败 [用户:%s]: %v", userID, err)
 		return "", fmt.Errorf("读取视频数据失败: %v", err)
+	}
+	if len(videoData) == 0 || len(videoData) > maxStoredVideoBytes {
+		return "", fmt.Errorf("downloaded video exceeds 512 MB limit")
 	}
 
 	// 生成唯一文件名（含随机后缀防碰撞）
@@ -251,4 +287,47 @@ func DownloadAndUploadVideo(videoURL string, userID string, headers ...map[strin
 	publicURL := buildPublicURL(objectKey)
 	log.Printf("视频上传成功: %s -> %s (大小: %d bytes)", objectKey, publicURL, len(videoData))
 	return publicURL, nil
+}
+
+func publicDialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ip, err := lookupPublicIP(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+}
+
+func validatePublicHost(host string) error {
+	_, err := lookupPublicIP(context.Background(), host)
+	return err
+}
+
+func lookupPublicIP(ctx context.Context, host string) (net.IP, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return nil, fmt.Errorf("remote host cannot be resolved")
+	}
+	for _, resolved := range ips {
+		if !isPublicIP(resolved.IP) {
+			return nil, fmt.Errorf("remote host resolves to a private address")
+		}
+	}
+	return ips[0].IP, nil
+}
+
+func isPublicIP(ip net.IP) bool {
+	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, cidr := range []string{"100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001:db8::/32"} {
+		_, subnet, _ := net.ParseCIDR(cidr)
+		if subnet.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }

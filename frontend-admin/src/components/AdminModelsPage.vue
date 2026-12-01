@@ -14,7 +14,14 @@ const headers = () => ({ 'X-Admin-Token': props.token })
 const toEditable = (model) => ({
   ...model,
   modalities: Array.isArray(model.modalities) ? [...model.modalities] : ['chat'],
-  imagePriceText: Object.entries(model.image_prices || {}).map(([size, credits]) => `${size}=${credits}`).join(', ')
+  imagePrices: {
+    '1K': model.image_prices?.['1K'] ?? null,
+    '2K': model.image_prices?.['2K'] ?? null,
+    '4K': model.image_prices?.['4K'] ?? null,
+  },
+  extraImagePrices: Object.entries(model.image_prices || {})
+    .filter(([size]) => !['1K', '2K', '4K'].includes(size))
+    .map(([size, credits]) => `${size}=${credits}`).join(', ')
 })
 
 async function loadModels() {
@@ -42,7 +49,7 @@ async function syncModels() {
   }
 }
 
-function parseImagePrices(value) {
+function parseExtraImagePrices(value) {
   const prices = {}
   for (const entry of value.split(',').map((item) => item.trim()).filter(Boolean)) {
     const [size, rawCredits] = entry.split('=').map((item) => item.trim())
@@ -56,9 +63,14 @@ function parseImagePrices(value) {
 async function saveModels() {
   saving.value = true
   try {
-    const payload = models.value.map(({ imagePriceText, ...model }) => ({
+    const payload = models.value.map(({ imagePrices, extraImagePrices, ...model }) => ({
       ...model,
-      image_prices: model.modalities.includes('image') ? parseImagePrices(imagePriceText || '') : {},
+      image_prices: model.modalities.includes('image') ? {
+        ...parseExtraImagePrices(extraImagePrices || ''),
+        ...Object.fromEntries(['1K', '2K', '4K']
+          .filter((size) => Number.isInteger(Number(imagePrices?.[size])) && Number(imagePrices[size]) > 0)
+          .map((size) => [size, Number(imagePrices[size])]))
+      } : {},
       video_credits_per_second: model.modalities.includes('video') ? Number(model.video_credits_per_second || 0) : 0,
       chat_input_credits_per_1k: Number(model.chat_input_credits_per_1k || 0),
       chat_output_credits_per_1k: Number(model.chat_output_credits_per_1k || 0)
@@ -123,8 +135,16 @@ onMounted(loadModels)
                 </a-form-item>
               </a-col>
               <a-col v-if="model.modalities.includes('image')" :xs="24" :md="12">
-                <a-form-item label="图片价格（尺寸=钻石，逗号分隔）">
-                  <a-input v-model:value="model.imagePriceText" placeholder="1K=10, 2K=20" />
+                <a-form-item label="图片单张价格（钻石）">
+                  <a-row :gutter="8">
+                    <a-col v-for="size in ['1K', '2K', '4K']" :key="size" :span="8">
+                      <div class="image-price-field">
+                        <span>{{ size }}</span>
+                        <a-input-number v-model:value="model.imagePrices[size]" :min="0" :max="100000000" placeholder="钻石" class="full-width" />
+                      </div>
+                    </a-col>
+                  </a-row>
+                  <a-input v-model:value="model.extraImagePrices" style="margin-top: 8px" placeholder="其他尺寸（可选），例如 0.5K=3" />
                 </a-form-item>
               </a-col>
               <a-col v-if="model.modalities.includes('video')" :xs="24" :md="12">
@@ -150,5 +170,6 @@ onMounted(loadModels)
 .model-identity { display: grid; gap: 6px; min-width: 0; flex: 1; }
 .model-identity code { overflow-wrap: anywhere; color: rgba(0, 0, 0, 0.55); }
 .full-width { width: 100%; }
+.image-price-field { display: grid; gap: 4px; }
 @media (max-width: 640px) { .models-toolbar { align-items: flex-start; flex-direction: column; } }
 </style>
