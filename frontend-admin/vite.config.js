@@ -12,7 +12,14 @@ export default defineConfig({
   ],
   base: '/admin/',
   build: {
-    chunkSizeWarningLimit: 1000
+    chunkSizeWarningLimit: 1000,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/vue/')) return 'vue-vendor'
+        }
+      }
+    }
   },
   server: {
     port: 5174,

@@ -8,7 +8,6 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          'naive-ui': ['naive-ui'],
           'vue-vendor': ['vue', 'vue-router', 'pinia']
         }
       }
