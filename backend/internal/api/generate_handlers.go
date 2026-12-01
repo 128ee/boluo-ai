@@ -319,6 +319,7 @@ func handleUnifiedImageGenerate(c *gin.Context, userID uint64, req UnifiedGenera
 
 		outputImageURL, err := storage.UploadBase64Image(result.Data, userIDStr, "banana")
 		if err != nil {
+			log.Printf("图像结果上传失败 [用户:%d] [记录:%d]: %v", userID, genID, err)
 			updateGenerationFailed(genID, "上传结果失败", requiredCredits, userID)
 			return
 		}

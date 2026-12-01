@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,6 +26,8 @@ var client *oss.Client
 var bucket *oss.Bucket
 var bucketName string
 var publicDomain string
+var localStorageEnabled bool
+var localStorageRoot string
 
 const (
 	maxStoredImageBytes = 20 << 20
@@ -39,7 +42,7 @@ func InitOSS() error {
 	publicDomainEnv := config.GetOSSPublicDomain() // Optional: custom domain for public URLs
 
 	if endpoint == "" || region == "" || bucketNameEnv == "" {
-		return fmt.Errorf("缺少必要的 OSS 配置: OSS_ENDPOINT, OSS_REGION, OSS_BUCKET_NAME")
+		return initLocalStorage()
 	}
 
 	bucketName = bucketNameEnv
@@ -57,19 +60,7 @@ func InitOSS() error {
 	accessKeySecret := config.GetOSSAccessKeySecret()
 
 	if accessKeyID == "" || accessKeySecret == "" {
-		return fmt.Errorf("缺少必要的 OSS 凭证: OSS_ACCESS_KEY_ID=%s, OSS_ACCESS_KEY_SECRET=%s",
-			func() string {
-				if accessKeyID == "" {
-					return "未设置"
-				}
-				return "已设置"
-			}(),
-			func() string {
-				if accessKeySecret == "" {
-					return "未设置"
-				}
-				return "已设置"
-			}())
+		return initLocalStorage()
 	}
 
 	// Create OSS client with credentials and endpoint
@@ -85,6 +76,27 @@ func InitOSS() error {
 	}
 
 	log.Printf("OSS 初始化成功: bucket=%s, region=%s, endpoint=%s", bucketName, region, endpoint)
+	localStorageEnabled = false
+	return nil
+}
+
+func initLocalStorage() error {
+	root := strings.TrimSpace(os.Getenv("LOCAL_STORAGE_DIR"))
+	if root == "" {
+		if _, err := os.Stat("/www/wwwroot/xiaoye-ai"); err == nil {
+			root = "/www/wwwroot/xiaoye-ai/uploads"
+		} else {
+			root = filepath.Join(os.TempDir(), "xiaoye-ai-uploads")
+		}
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return fmt.Errorf("初始化本地存储失败: %v", err)
+	}
+	client = nil
+	bucket = nil
+	localStorageRoot = root
+	localStorageEnabled = true
+	log.Printf("OSS 未配置，已启用本地文件存储: %s", root)
 	return nil
 }
 
@@ -116,6 +128,12 @@ func buildPublicURL(objectKey string) string {
 // returns: public URL of the uploaded image
 func UploadImageData(imageData []byte, licenseID string, directory string) (string, error) {
 	if bucket == nil {
+		if localStorageEnabled {
+			if len(imageData) == 0 || len(imageData) > maxStoredImageBytes {
+				return "", fmt.Errorf("图片大小无效或超过 20 MB 限制")
+			}
+			return uploadLocalData(imageData, directory, ".png")
+		}
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
 	if len(imageData) == 0 || len(imageData) > maxStoredImageBytes {
@@ -147,7 +165,7 @@ func UploadImageData(imageData []byte, licenseID string, directory string) (stri
 // directory: target directory (e.g., "banana" or "useredit")
 // returns: public URL of the uploaded image
 func UploadBase64Image(base64Data string, licenseID string, directory string) (string, error) {
-	if bucket == nil {
+	if bucket == nil && !localStorageEnabled {
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
 	// Reject obviously oversized payloads before allocating the decoded buffer.
@@ -169,6 +187,9 @@ func UploadBase64Image(base64Data string, licenseID string, directory string) (s
 // UploadVideoData uploads video binary data to OSS and returns public URL.
 func UploadVideoData(videoData []byte, userID string, extension string) (string, error) {
 	if bucket == nil {
+		if localStorageEnabled {
+			return uploadLocalData(videoData, "userupload/videos/"+userID, extension)
+		}
 		return "", fmt.Errorf("OSS client is not initialized")
 	}
 	if len(videoData) == 0 {
@@ -207,13 +228,45 @@ func UploadVideoData(videoData []byte, userID string, extension string) (string,
 	return publicURL, nil
 }
 
+func uploadLocalData(data []byte, directory string, extension string) (string, error) {
+	if len(data) == 0 {
+		return "", fmt.Errorf("文件内容为空")
+	}
+	if len(data) > maxStoredVideoBytes {
+		return "", fmt.Errorf("文件超过大小限制")
+	}
+	ext := strings.ToLower(strings.TrimSpace(extension))
+	if ext == "" {
+		ext = ".bin"
+	}
+	if !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	timestamp := time.Now().UnixNano() / 1e6
+	randBytes := make([]byte, 4)
+	_, _ = rand.Read(randBytes)
+	directory = strings.Trim(directory, "/\\")
+	if directory == "" {
+		directory = "files"
+	}
+	objectKey := fmt.Sprintf("%s/%d_%s%s", directory, timestamp, hex.EncodeToString(randBytes), ext)
+	path := filepath.Join(localStorageRoot, filepath.FromSlash(objectKey))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("创建本地存储目录失败: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", fmt.Errorf("写入本地文件失败: %v", err)
+	}
+	return "/uploads/" + strings.ReplaceAll(objectKey, "\\", "/"), nil
+}
+
 // DownloadAndUploadVideo 下载视频并上传到OSS
 // videoURL: 原始视频URL
 // userID: 用户ID
 // headers: 可选的请求头（如 Google API 需要 x-goog-api-key）
 // returns: OSS上的永久URL
 func DownloadAndUploadVideo(videoURL string, userID string, headers ...map[string]string) (string, error) {
-	if bucket == nil {
+	if bucket == nil && !localStorageEnabled {
 		return "", fmt.Errorf("OSS 客户端未初始化")
 	}
 	parsed, err := url.Parse(strings.TrimSpace(videoURL))
@@ -268,6 +321,9 @@ func DownloadAndUploadVideo(videoURL string, userID string, headers ...map[strin
 	}
 	if len(videoData) == 0 || len(videoData) > maxStoredVideoBytes {
 		return "", fmt.Errorf("downloaded video exceeds 512 MB limit")
+	}
+	if localStorageEnabled {
+		return uploadLocalData(videoData, "videos/"+userID, ".mp4")
 	}
 
 	// 生成唯一文件名（含随机后缀防碰撞）
