@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -27,31 +28,62 @@ type Sub2APIImageProvider struct {
 
 // FetchSub2APIModels reads the OpenAI-compatible model list exposed by Sub2API.
 func FetchSub2APIModels() ([]config.ModelConfig, error) {
-	body, err := sub2APICall("GET", "/v1/models", nil)
-	if err != nil {
-		return nil, err
-	}
 	var response struct {
 		Data []struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			OwnedBy string `json:"owned_by"`
+			ID           string          `json:"id"`
+			Name         string          `json:"name"`
+			DisplayName  string          `json:"display_name"`
+			OwnedBy      string          `json:"owned_by"`
+			Type         string          `json:"type"`
+			Metadata     json.RawMessage `json:"metadata"`
+			Capabilities json.RawMessage `json:"capabilities"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &response); err != nil {
-		return nil, fmt.Errorf("解析 Sub2API 模型列表失败: %w", err)
+	type channel struct {
+		name    string
+		baseURL string
+		apiKey  string
 	}
-	models := make([]config.ModelConfig, 0, len(response.Data))
-	for _, item := range response.Data {
-		id := strings.TrimSpace(item.ID)
-		if id == "" {
+	channels := []channel{
+		{name: "图片", baseURL: config.GetSub2APIImageBaseURL(), apiKey: config.GetSub2APIImageKey()},
+		{name: "视频", baseURL: config.GetSub2APIVideoBaseURL(), apiKey: config.GetSub2APIVideoKey()},
+	}
+	models := make([]config.ModelConfig, 0)
+	seen := make(map[string]bool)
+	var channelErrors []error
+	for _, current := range channels {
+		if current.baseURL == "" || current.apiKey == "" {
 			continue
 		}
-		name := strings.TrimSpace(item.Name)
-		if name == "" {
-			name = id
+		body, err := sub2APICallWithConfig("GET", "/v1/models", nil, current.baseURL, current.apiKey)
+		if err != nil {
+			channelErrors = append(channelErrors, fmt.Errorf("%s通道: %w", current.name, err))
+			continue
 		}
-		models = append(models, config.ModelConfig{ID: id, Name: name, Provider: "sub2api", Enabled: false, Modalities: inferSub2APIModalities(id, name)})
+		response.Data = nil
+		if err := json.Unmarshal(body, &response); err != nil {
+			channelErrors = append(channelErrors, fmt.Errorf("解析 Sub2API %s模型列表失败: %w", current.name, err))
+			continue
+		}
+		for _, item := range response.Data {
+			id := strings.TrimSpace(item.ID)
+			if id == "" || seen[id] {
+				continue
+			}
+			name := strings.TrimSpace(item.DisplayName)
+			if name == "" {
+				name = strings.TrimSpace(item.Name)
+			}
+			if name == "" {
+				name = id
+			}
+			modalities := inferSub2APIModalities(id, name, item.OwnedBy, item.Type, string(item.Metadata), string(item.Capabilities))
+			models = append(models, config.ModelConfig{ID: id, Name: name, Provider: "sub2api", Enabled: false, Modalities: modalities})
+			seen[id] = true
+		}
+	}
+	if len(models) == 0 && len(channelErrors) > 0 {
+		return nil, errors.Join(channelErrors...)
 	}
 	return models, nil
 }
@@ -62,7 +94,7 @@ func inferSub2APIModalities(values ...string) []string {
 	text := strings.ToLower(strings.Join(values, " "))
 	modalities := []string{"chat"}
 	imageHints := []string{"image", "imagen", "seedream", "dall-e", "flux", "nanobanana", "midjourney", "stable-diffusion"}
-	videoHints := []string{"video", "veo", "sora", "seedance", "kling", "hailuo", "wan2", "wan-"}
+	videoHints := []string{"video", "veo", "sora", "seedance", "kling", "hailuo", "wan2", "wan-", "按秒", "按条", "video_upstream", "\"seconds\"", "\"text_to_video\""}
 	if containsAny(text, imageHints) {
 		modalities = append(modalities, "image")
 	}
@@ -101,7 +133,7 @@ func (s *Sub2APIImageProvider) Name() string {
 }
 func (s *Sub2APIImageProvider) Provider() string { return "sub2api" }
 func (s *Sub2APIImageProvider) IsAvailable() bool {
-	return config.IsSub2APIEnabled() && config.GetSub2APIBaseURL() != "" && config.GetSub2APIKey() != "" && (s.model != "" || config.GetSub2APIImageModel() != "")
+	return config.IsSub2APIEnabled() && config.GetSub2APIImageBaseURL() != "" && config.GetSub2APIImageKey() != "" && (s.model != "" || config.GetSub2APIImageModel() != "")
 }
 
 func (s *Sub2APIImageProvider) GenerateImage(prompt string, opts ImageOptions) (*ImageResult, error) {
@@ -133,7 +165,7 @@ func (s *Sub2APIImageProvider) GenerateImage(prompt string, opts ImageOptions) (
 		} `json:"data"`
 		Error interface{} `json:"error"`
 	}
-	body, err := sub2APICall("POST", config.GetSub2APIImageEndpoint(), payload)
+	body, err := sub2APICallWithConfig("POST", config.GetSub2APIImageEndpoint(), payload, config.GetSub2APIImageBaseURL(), config.GetSub2APIImageKey())
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +195,7 @@ type Sub2APIVideoProvider struct {
 
 func (s *Sub2APIVideoProvider) GetProviderName() string { return "sub2api" }
 func (s *Sub2APIVideoProvider) IsAvailable() bool {
-	return config.IsSub2APIEnabled() && config.GetSub2APIBaseURL() != "" && config.GetSub2APIKey() != "" && (s.model != "" || config.GetSub2APIVideoModel() != "")
+	return config.IsSub2APIEnabled() && config.GetSub2APIVideoBaseURL() != "" && config.GetSub2APIVideoKey() != "" && (s.model != "" || config.GetSub2APIVideoModel() != "")
 }
 func (s *Sub2APIVideoProvider) GetSupportedModels() []VideoModel {
 	model := config.GetSub2APIVideoModel()
@@ -206,7 +238,7 @@ func (s *Sub2APIVideoProvider) CreateVideoTask(req VideoGenerateRequest) (*Video
 	if req.LastFrame != "" {
 		payload["last_frame"] = "data:image/png;base64," + req.LastFrame
 	}
-	body, err := sub2APICall("POST", config.GetSub2APIVideoEndpoint(), payload)
+	body, err := sub2APICallWithConfig("POST", config.GetSub2APIVideoEndpoint(), payload, config.GetSub2APIVideoBaseURL(), config.GetSub2APIVideoKey())
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +274,7 @@ func (s *Sub2APIVideoProvider) modelOrID() string {
 
 func (s *Sub2APIVideoProvider) GetVideoTaskStatus(taskID string) (*VideoTaskStatusResponse, error) {
 	endpoint := strings.ReplaceAll(config.GetSub2APIVideoStatusEndpoint(), "{id}", url.PathEscape(taskID))
-	body, err := sub2APICall("GET", endpoint, nil)
+	body, err := sub2APICallWithConfig("GET", endpoint, nil, config.GetSub2APIVideoBaseURL(), config.GetSub2APIVideoKey())
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +305,18 @@ func (s *Sub2APIVideoProvider) GetVideoTaskStatus(taskID string) (*VideoTaskStat
 }
 
 func sub2APICall(method, endpoint string, payload interface{}) ([]byte, error) {
-	base := strings.TrimRight(config.GetSub2APIBaseURL(), "/")
+	return sub2APICallWithConfig(method, endpoint, payload, config.GetSub2APIBaseURL(), config.GetSub2APIKey())
+}
+
+func sub2APICallWithConfig(method, endpoint string, payload interface{}, baseURL, apiKey string) ([]byte, error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return nil, fmt.Errorf("Sub2API Base URL 未配置")
+	}
+	parsedBase, err := url.Parse(base)
+	if err != nil || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") || parsedBase.Hostname() == "" || parsedBase.User != nil {
+		return nil, fmt.Errorf("Sub2API Base URL 格式无效，必须以 http:// 或 https:// 开头")
+	}
 	path := endpoint
 	if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
 		path = base + "/" + strings.TrimLeft(path, "/")
@@ -290,7 +333,7 @@ func sub2APICall(method, endpoint string, payload interface{}) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+config.GetSub2APIKey())
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 180 * time.Second}).Do(req)
 	if err != nil {

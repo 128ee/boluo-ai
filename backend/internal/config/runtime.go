@@ -29,6 +29,10 @@ type RuntimeSettings struct {
 	Sub2APIEnabled             bool   `json:"sub2api_enabled"`
 	Sub2APIBaseURL             string `json:"sub2api_base_url,omitempty"`
 	Sub2APIKey                 string `json:"sub2api_api_key,omitempty"`
+	Sub2APIImageBaseURL        string `json:"sub2api_image_base_url,omitempty"`
+	Sub2APIImageKey            string `json:"sub2api_image_api_key,omitempty"`
+	Sub2APIVideoBaseURL        string `json:"sub2api_video_base_url,omitempty"`
+	Sub2APIVideoKey            string `json:"sub2api_video_api_key,omitempty"`
 	Sub2APIImageModel          string `json:"sub2api_image_model,omitempty"`
 	Sub2APIImageEndpoint       string `json:"sub2api_image_endpoint,omitempty"`
 	Sub2APIVideoModel          string `json:"sub2api_video_model,omitempty"`
@@ -179,11 +183,17 @@ func ValidateRuntimeSettings(settings RuntimeSettings) error {
 	if settings.RegistrationGiftCredits > 1000000 || settings.InvitationRewardCredits > 1000000 || settings.InvitationRewardLimit > 100000000 {
 		return errors.New("注册和邀请奖励数值过大")
 	}
-	if settings.Sub2APIEnabled && strings.TrimSpace(settings.Sub2APIBaseURL) == "" {
-		return errors.New("Sub2API 启用时必须填写 Base URL")
-	}
-	if settings.Sub2APIEnabled && strings.TrimSpace(settings.Sub2APIKey) == "" && strings.TrimSpace(os.Getenv("SUB2API_API_KEY")) == "" {
-		return errors.New("Sub2API 启用时必须填写 API Key")
+	if settings.Sub2APIEnabled {
+		imageURL := firstNonEmpty(settings.Sub2APIImageBaseURL, settings.Sub2APIBaseURL, os.Getenv("SUB2API_IMAGE_BASE_URL"), os.Getenv("SUB2API_BASE_URL"))
+		imageKey := firstNonEmpty(settings.Sub2APIImageKey, settings.Sub2APIKey, os.Getenv("SUB2API_IMAGE_API_KEY"), os.Getenv("SUB2API_API_KEY"))
+		videoURL := firstNonEmpty(settings.Sub2APIVideoBaseURL, settings.Sub2APIBaseURL, os.Getenv("SUB2API_VIDEO_BASE_URL"), os.Getenv("SUB2API_BASE_URL"))
+		videoKey := firstNonEmpty(settings.Sub2APIVideoKey, settings.Sub2APIKey, os.Getenv("SUB2API_VIDEO_API_KEY"), os.Getenv("SUB2API_API_KEY"))
+		if (imageURL == "" || imageKey == "") && (videoURL == "" || videoKey == "") {
+			return errors.New("至少需要填写完整的 Sub2API 图片或视频 Base URL 与 API Key")
+		}
+		if (imageURL == "") != (imageKey == "") || (videoURL == "") != (videoKey == "") {
+			return errors.New("Sub2API 图片和视频通道必须分别填写 Base URL 与 API Key")
+		}
 	}
 	if settings.WeChatOAuthEnabled {
 		if strings.TrimSpace(settings.WeChatAppID) == "" && strings.TrimSpace(os.Getenv("WECHAT_APP_ID")) == "" {
@@ -247,4 +257,13 @@ func ValidateRuntimeSettings(settings RuntimeSettings) error {
 		}
 	}
 	return nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
 }

@@ -75,6 +75,42 @@ func GetSub2APIVideoStatusEndpoint() string {
 	return defaultString(strings.TrimSpace(GetRuntimeSettings().Sub2APIVideoStatusEndpoint), "/v1/videos/{id}")
 }
 
+func GetSub2APIImageBaseURL() string {
+	settings := GetRuntimeSettings()
+	value := getConfiguredString(settings.Sub2APIImageBaseURL, "SUB2API_IMAGE_BASE_URL")
+	if value == "" {
+		value = getConfiguredString(settings.Sub2APIBaseURL, "SUB2API_BASE_URL")
+	}
+	return strings.TrimRight(value, "/")
+}
+
+func GetSub2APIImageKey() string {
+	settings := GetRuntimeSettings()
+	value := getConfiguredString(settings.Sub2APIImageKey, "SUB2API_IMAGE_API_KEY")
+	if value == "" {
+		value = getConfiguredString(settings.Sub2APIKey, "SUB2API_API_KEY")
+	}
+	return value
+}
+
+func GetSub2APIVideoBaseURL() string {
+	settings := GetRuntimeSettings()
+	value := getConfiguredString(settings.Sub2APIVideoBaseURL, "SUB2API_VIDEO_BASE_URL")
+	if value == "" {
+		value = getConfiguredString(settings.Sub2APIBaseURL, "SUB2API_BASE_URL")
+	}
+	return strings.TrimRight(value, "/")
+}
+
+func GetSub2APIVideoKey() string {
+	settings := GetRuntimeSettings()
+	value := getConfiguredString(settings.Sub2APIVideoKey, "SUB2API_VIDEO_API_KEY")
+	if value == "" {
+		value = getConfiguredString(settings.Sub2APIKey, "SUB2API_API_KEY")
+	}
+	return value
+}
+
 func configuredBaseURL(value, envName, fallback string) string {
 	return strings.TrimRight(defaultString(getConfiguredString(value, envName), fallback), "/")
 }

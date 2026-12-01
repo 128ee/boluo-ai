@@ -14,16 +14,18 @@ import (
 
 type runtimeSettingsRequest struct {
 	config.RuntimeSettings
-	ClearGoogleKey     bool `json:"clear_google_key"`
-	ClearVolcengineKey bool `json:"clear_volcengine_key"`
-	ClearDeepSeekKey   bool `json:"clear_deepseek_key"`
-	ClearSub2APIKey    bool `json:"clear_sub2api_key"`
-	ClearSMTPPassword  bool `json:"clear_smtp_password"`
-	ClearOAuthSecret   bool `json:"clear_linuxdo_client_secret"`
-	ClearWeChatSecret  bool `json:"clear_wechat_app_secret"`
-	ClearCreditKey     bool `json:"clear_linuxdo_credit_key"`
-	ClearRainbowKey    bool `json:"clear_rainbow_epay_key"`
-	ClearOSSSecret     bool `json:"clear_oss_access_key_secret"`
+	ClearGoogleKey       bool `json:"clear_google_key"`
+	ClearVolcengineKey   bool `json:"clear_volcengine_key"`
+	ClearDeepSeekKey     bool `json:"clear_deepseek_key"`
+	ClearSub2APIKey      bool `json:"clear_sub2api_key"`
+	ClearSub2APIImageKey bool `json:"clear_sub2api_image_api_key"`
+	ClearSub2APIVideoKey bool `json:"clear_sub2api_video_api_key"`
+	ClearSMTPPassword    bool `json:"clear_smtp_password"`
+	ClearOAuthSecret     bool `json:"clear_linuxdo_client_secret"`
+	ClearWeChatSecret    bool `json:"clear_wechat_app_secret"`
+	ClearCreditKey       bool `json:"clear_linuxdo_credit_key"`
+	ClearRainbowKey      bool `json:"clear_rainbow_epay_key"`
+	ClearOSSSecret       bool `json:"clear_oss_access_key_secret"`
 }
 
 func GetSettings(c *gin.Context) {
@@ -38,6 +40,8 @@ func GetSettings(c *gin.Context) {
 		"volcengine_api_key":    s.VolcengineAPIKey != "" || config.GetVolcengineAPIKey() != "",
 		"deepseek_api_key":      s.DeepSeekAPIKey != "" || config.GetDeepSeekAPIKey() != "",
 		"sub2api_api_key":       s.Sub2APIKey != "" || strings.TrimSpace(getenv("SUB2API_API_KEY")) != "",
+		"sub2api_image_api_key": config.GetSub2APIImageKey() != "",
+		"sub2api_video_api_key": config.GetSub2APIVideoKey() != "",
 		"smtp_password":         s.SMTPPassword != "" || getenv("SMTP_PASSWORD") != "",
 		"linuxdo_client_secret": s.LinuxDoClientSecret != "" || getenv("LINUXDO_CLIENT_SECRET") != "",
 		"wechat_app_secret":     s.WeChatAppSecret != "" || getenv("WECHAT_APP_SECRET") != "",
@@ -46,6 +50,8 @@ func GetSettings(c *gin.Context) {
 		"oss_access_key_secret": s.OSSAccessKeySecret != "" || getenv("OSS_ACCESS_KEY_SECRET") != "",
 	}
 	s.GoogleAPIKey, s.VolcengineAPIKey, s.DeepSeekAPIKey, s.Sub2APIKey = "", "", "", ""
+	s.Sub2APIImageKey, s.Sub2APIVideoKey = "", ""
+	s.Sub2APIImageBaseURL, s.Sub2APIVideoBaseURL = config.GetSub2APIImageBaseURL(), config.GetSub2APIVideoBaseURL()
 	s.SMTPPassword, s.LinuxDoClientSecret, s.WeChatAppSecret, s.LinuxDoCreditKey, s.RainbowEpayKey = "", "", "", "", ""
 	s.OSSAccessKeyID, s.OSSAccessKeySecret = "", ""
 	c.JSON(http.StatusOK, gin.H{"settings": s, "secrets_set": secrets})
@@ -71,6 +77,12 @@ func SaveSettings(c *gin.Context) {
 	if req.ClearSub2APIKey {
 		settings.Sub2APIKey = ""
 	}
+	if req.ClearSub2APIImageKey {
+		settings.Sub2APIImageKey = ""
+	}
+	if req.ClearSub2APIVideoKey {
+		settings.Sub2APIVideoKey = ""
+	}
 	if !req.ClearGoogleKey && strings.TrimSpace(settings.GoogleAPIKey) == "" {
 		settings.GoogleAPIKey = current.GoogleAPIKey
 	}
@@ -82,6 +94,12 @@ func SaveSettings(c *gin.Context) {
 	}
 	if !req.ClearSub2APIKey && strings.TrimSpace(settings.Sub2APIKey) == "" {
 		settings.Sub2APIKey = current.Sub2APIKey
+	}
+	if !req.ClearSub2APIImageKey && strings.TrimSpace(settings.Sub2APIImageKey) == "" {
+		settings.Sub2APIImageKey = current.Sub2APIImageKey
+	}
+	if !req.ClearSub2APIVideoKey && strings.TrimSpace(settings.Sub2APIVideoKey) == "" {
+		settings.Sub2APIVideoKey = current.Sub2APIVideoKey
 	}
 	if req.ClearSMTPPassword {
 		settings.SMTPPassword = ""

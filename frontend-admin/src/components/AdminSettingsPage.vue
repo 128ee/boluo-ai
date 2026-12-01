@@ -13,7 +13,7 @@ const testing = ref('')
 const syncingModels = ref(false)
 const modelCatalog = ref([])
 const secretsSet = reactive({})
-const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, smtp: false, oauth: false, wechat: false, credit: false, rainbow: false })
+const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, sub2apiImage: false, sub2apiVideo: false, smtp: false, oauth: false, wechat: false, credit: false, rainbow: false })
 const clearStorageSecret = ref(false)
 const settings = reactive({
   registration_enabled: true, email_password_login_enabled: true, email_code_login_enabled: true,
@@ -21,6 +21,7 @@ const settings = reactive({
   google_base_url: '', google_api_key: '', volcengine_base_url: '', volcengine_api_key: '',
   deepseek_base_url: '', deepseek_model: '', deepseek_api_key: '', prompt_optimize_credits: 1,
   sub2api_enabled: false, sub2api_base_url: '', sub2api_api_key: '', sub2api_image_model: '',
+  sub2api_image_base_url: '', sub2api_image_api_key: '', sub2api_video_base_url: '', sub2api_video_api_key: '',
   sub2api_image_endpoint: '/v1/images/generations', sub2api_video_model: '',
   sub2api_video_endpoint: '/v1/videos', sub2api_video_status_endpoint: '/v1/videos/{id}',
   site_title: '', site_description: '', site_keywords: '', site_author: '', site_og_image: '',
@@ -88,6 +89,8 @@ async function saveSettings() {
     payload.clear_volcengine_key = clearKeys.volcengine
     payload.clear_deepseek_key = clearKeys.deepseek
     payload.clear_sub2api_key = clearKeys.sub2api
+    payload.clear_sub2api_image_api_key = clearKeys.sub2apiImage
+    payload.clear_sub2api_video_api_key = clearKeys.sub2apiVideo
     payload.clear_smtp_password = clearKeys.smtp
     payload.clear_linuxdo_client_secret = clearKeys.oauth
     payload.clear_wechat_app_secret = clearKeys.wechat
@@ -102,6 +105,8 @@ async function saveSettings() {
     settings.volcengine_api_key = ''
     settings.deepseek_api_key = ''
     settings.sub2api_api_key = ''
+    settings.sub2api_image_api_key = ''
+    settings.sub2api_video_api_key = ''
     settings.smtp_password = ''
     settings.linuxdo_client_secret = ''
     settings.wechat_app_secret = ''
@@ -163,14 +168,19 @@ onMounted(() => {
               </a-col>
               <a-col :xs="24" :xl="12"><h3>Sub2API 中转</h3>
                 <a-form-item label="启用 Sub2API"><a-switch v-model:checked="settings.sub2api_enabled" /></a-form-item>
-                <a-form-item label="中转站 Base URL"><a-input v-model:value="settings.sub2api_base_url" placeholder="https://你的中转站域名" /></a-form-item>
-                <a-form-item label="API Key"><a-input-password v-model:value="settings.sub2api_api_key" :placeholder="secretsSet.sub2api_api_key ? '已配置，留空保持不变' : '填写 API Key'" /><a-checkbox v-if="secretsSet.sub2api_api_key" v-model:checked="clearKeys.sub2api">清除已保存密钥</a-checkbox></a-form-item>
+                <a-alert type="info" show-icon message="图片和视频通道分别配置" description="图片请求只使用图片通道，视频创建和状态查询只使用视频通道。旧的共享 Base URL 和 API Key 仍可作为兼容回退。" />
+                <a-form-item label="兼容共享 Base URL"><a-input v-model:value="settings.sub2api_base_url" placeholder="可选，仅用于兼容旧配置" /></a-form-item>
+                <a-form-item label="兼容共享 API Key"><a-input-password v-model:value="settings.sub2api_api_key" :placeholder="secretsSet.sub2api_api_key ? '已配置，留空保持不变' : '可选，仅用于兼容旧配置'" /><a-checkbox v-if="secretsSet.sub2api_api_key" v-model:checked="clearKeys.sub2api">清除已保存密钥</a-checkbox></a-form-item>
+                <a-form-item label="图片通道 Base URL"><a-input v-model:value="settings.sub2api_image_base_url" placeholder="https://图片中转站域名" /></a-form-item>
+                <a-form-item label="图片通道 API Key"><a-input-password v-model:value="settings.sub2api_image_api_key" :placeholder="secretsSet.sub2api_image_api_key ? '已配置，留空保持不变' : '填写图片通道 API Key'" /><a-checkbox v-if="secretsSet.sub2api_image_api_key" v-model:checked="clearKeys.sub2apiImage">清除图片通道密钥</a-checkbox></a-form-item>
                 <a-form-item label="图片模型">
                   <a-select v-model:value="settings.sub2api_image_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择图片模型">
                     <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('image'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
                   </a-select>
                 </a-form-item>
                 <a-form-item label="图片生成路径"><a-input v-model:value="settings.sub2api_image_endpoint" placeholder="/v1/images/generations" /></a-form-item>
+                <a-form-item label="视频通道 Base URL"><a-input v-model:value="settings.sub2api_video_base_url" placeholder="https://视频中转站域名" /></a-form-item>
+                <a-form-item label="视频通道 API Key"><a-input-password v-model:value="settings.sub2api_video_api_key" :placeholder="secretsSet.sub2api_video_api_key ? '已配置，留空保持不变' : '填写视频通道 API Key'" /><a-checkbox v-if="secretsSet.sub2api_video_api_key" v-model:checked="clearKeys.sub2apiVideo">清除视频通道密钥</a-checkbox></a-form-item>
                 <a-form-item label="视频模型">
                   <a-select v-model:value="settings.sub2api_video_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择视频模型">
                     <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('video'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
@@ -180,7 +190,8 @@ onMounted(() => {
                 <a-form-item label="查询视频状态路径"><a-input v-model:value="settings.sub2api_video_status_endpoint" placeholder="/v1/videos/{id}" /></a-form-item>
                 <a-space>
                   <a-button :loading="syncingModels" @click="syncModelCatalog">同步 Sub2API 模型</a-button>
-                  <a-button :loading="testing === 'sub2api'" @click="testIntegration('sub2api')">测试接口</a-button>
+                  <a-button :loading="testing === 'sub2api_image'" @click="testIntegration('sub2api_image')">测试图片通道</a-button>
+                  <a-button :loading="testing === 'sub2api_video'" @click="testIntegration('sub2api_video')">测试视频通道</a-button>
                 </a-space>
               </a-col>
               <a-col :xs="24" :xl="12"><h3>图片模型计费</h3>

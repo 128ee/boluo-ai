@@ -33,3 +33,34 @@ func TestValidateRuntimeSettingsRejectsInvalidPaymentPlans(t *testing.T) {
 		t.Fatalf("valid defaults rejected: %v", err)
 	}
 }
+
+func TestValidateRuntimeSettingsAllowsIndependentSub2APIChannels(t *testing.T) {
+	t.Run("image channel only", func(t *testing.T) {
+		settings := defaultRuntimeSettings()
+		settings.Sub2APIEnabled = true
+		settings.Sub2APIImageBaseURL = "https://image.example"
+		settings.Sub2APIImageKey = "image-key"
+		if err := ValidateRuntimeSettings(settings); err != nil {
+			t.Fatalf("valid image-only channel rejected: %v", err)
+		}
+	})
+
+	t.Run("partial channel", func(t *testing.T) {
+		settings := defaultRuntimeSettings()
+		settings.Sub2APIEnabled = true
+		settings.Sub2APIImageBaseURL = "https://image.example"
+		if err := ValidateRuntimeSettings(settings); err == nil {
+			t.Fatal("expected incomplete channel to be rejected")
+		}
+	})
+
+	t.Run("legacy shared channel", func(t *testing.T) {
+		settings := defaultRuntimeSettings()
+		settings.Sub2APIEnabled = true
+		settings.Sub2APIBaseURL = "https://shared.example"
+		settings.Sub2APIKey = "shared-key"
+		if err := ValidateRuntimeSettings(settings); err != nil {
+			t.Fatalf("valid legacy shared channel rejected: %v", err)
+		}
+	})
+}

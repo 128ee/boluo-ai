@@ -143,8 +143,21 @@ func TestIntegration(c *gin.Context) {
 	var endpoint, label, apiKey string
 	switch req.Provider {
 	case "sub2api":
-		endpoint = strings.TrimRight(config.GetSub2APIBaseURL(), "/") + "/v1/models"
-		label, apiKey = "Sub2API", config.GetSub2APIKey()
+		imageEndpoint := strings.TrimRight(config.GetSub2APIImageBaseURL(), "/") + "/v1/models"
+		videoEndpoint := strings.TrimRight(config.GetSub2APIVideoBaseURL(), "/") + "/v1/models"
+		imageKey, videoKey := config.GetSub2APIImageKey(), config.GetSub2APIVideoKey()
+		if config.GetSub2APIImageBaseURL() == "" || imageKey == "" {
+			endpoint, apiKey = videoEndpoint, videoKey
+		} else {
+			endpoint, apiKey = imageEndpoint, imageKey
+		}
+		label = "Sub2API"
+	case "sub2api_image":
+		endpoint = strings.TrimRight(config.GetSub2APIImageBaseURL(), "/") + "/v1/models"
+		label, apiKey = "Sub2API 图片通道", config.GetSub2APIImageKey()
+	case "sub2api_video":
+		endpoint = strings.TrimRight(config.GetSub2APIVideoBaseURL(), "/") + "/v1/models"
+		label, apiKey = "Sub2API 视频通道", config.GetSub2APIVideoKey()
 	case "rainbow_epay":
 		endpoint = config.GetRainbowEpayBaseURL()
 		label = "彩虹易支付网关"

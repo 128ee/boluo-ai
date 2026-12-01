@@ -151,7 +151,7 @@ func ListAvailable() []ModelInfo {
 		if !model.Enabled || model.Provider != "sub2api" || !contains(model.Modalities, "image") || seen[model.ID] {
 			continue
 		}
-		available := config.IsSub2APIEnabled() && config.GetSub2APIBaseURL() != "" && config.GetSub2APIKey() != ""
+		available := config.IsSub2APIEnabled() && config.GetSub2APIImageBaseURL() != "" && config.GetSub2APIImageKey() != ""
 		result = append(result, ModelInfo{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态图片模型", Available: available})
 	}
 	return result
