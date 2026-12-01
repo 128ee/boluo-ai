@@ -12,10 +12,32 @@ type ModelConfig struct {
 	Provider           string         `json:"provider"`
 	Modalities         []string       `json:"modalities"`
 	Enabled            bool           `json:"enabled"`
+	CustomerModalities []string       `json:"customer_modalities,omitempty"`
 	ImagePrices        map[string]int `json:"image_prices,omitempty"`
 	VideoCreditsPerSec int            `json:"video_credits_per_second,omitempty"`
 	ChatInputPer1K     int            `json:"chat_input_credits_per_1k,omitempty"`
 	ChatOutputPer1K    int            `json:"chat_output_credits_per_1k,omitempty"`
+}
+
+func (model ModelConfig) IsEnabledFor(modality string) bool {
+	if len(model.CustomerModalities) > 0 {
+		for _, allowed := range model.CustomerModalities {
+			if allowed == modality {
+				return true
+			}
+		}
+		return false
+	}
+	return model.Enabled && containsModality(model.Modalities, modality)
+}
+
+func containsModality(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }
 
 func GetModelCatalog() []ModelConfig {
@@ -61,7 +83,14 @@ func ValidateModelCatalog(raw string) error {
 			}
 			modalities[modality] = true
 		}
-		if modalities["image"] {
+		customerModalities := make(map[string]bool, len(model.CustomerModalities))
+		for _, modality := range model.CustomerModalities {
+			if !modalities[modality] || customerModalities[modality] {
+				return errors.New("客户可用用途必须来自模型已选择用途且不能重复")
+			}
+			customerModalities[modality] = true
+		}
+		if model.IsEnabledFor("image") {
 			if len(model.ImagePrices) == 0 {
 				return errors.New("图片模型至少需要设置一个尺寸价格")
 			}
@@ -71,7 +100,7 @@ func ValidateModelCatalog(raw string) error {
 				}
 			}
 		}
-		if modalities["video"] && (model.VideoCreditsPerSec <= 0 || model.VideoCreditsPerSec > 10000000) {
+		if model.IsEnabledFor("video") && (model.VideoCreditsPerSec <= 0 || model.VideoCreditsPerSec > 10000000) {
 			return errors.New("视频模型每秒价格必须为正数")
 		}
 		if model.ChatInputPer1K < 0 || model.ChatOutputPer1K < 0 || model.ChatInputPer1K > 100000000 || model.ChatOutputPer1K > 100000000 {

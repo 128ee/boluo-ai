@@ -12,6 +12,8 @@ const saving = ref(false)
 const testing = ref('')
 const syncingModels = ref(false)
 const modelCatalog = ref([])
+const enabledImageModels = ref([])
+const enabledVideoModels = ref([])
 const secretsSet = reactive({})
 const clearKeys = reactive({ google: false, volcengine: false, deepseek: false, sub2api: false, sub2apiImage: false, sub2apiVideo: false, smtp: false, oauth: false, wechat: false, credit: false, rainbow: false })
 const clearStorageSecret = ref(false)
@@ -63,6 +65,7 @@ async function loadModelCatalog() {
   try {
     const { data } = await axios.get('/api/admin/models', { headers: headers() })
     modelCatalog.value = data.models || []
+    syncEnabledSelections()
   } catch (error) {
     message.error(error.response?.data?.error || '加载已同步模型失败')
   }
@@ -73,6 +76,7 @@ async function syncModelCatalog() {
   try {
     const { data } = await axios.post('/api/admin/models/sync', {}, { headers: headers() })
     modelCatalog.value = data.models || []
+    syncEnabledSelections()
     message.success(`已同步 ${modelCatalog.value.length} 个模型`)
   } catch (error) {
     message.error(error.response?.data?.error || '同步 Sub2API 模型失败')
@@ -81,9 +85,32 @@ async function syncModelCatalog() {
   }
 }
 
+function syncEnabledSelections() {
+  enabledImageModels.value = modelCatalog.value.filter(model => model.modalities?.includes('image') && (model.customer_modalities?.length ? model.customer_modalities.includes('image') : model.enabled)).map(model => model.id)
+  enabledVideoModels.value = modelCatalog.value.filter(model => model.modalities?.includes('video') && (model.customer_modalities?.length ? model.customer_modalities.includes('video') : model.enabled)).map(model => model.id)
+}
+
+function applyEnabledSelections() {
+  const imageSet = new Set(enabledImageModels.value)
+  const videoSet = new Set(enabledVideoModels.value)
+  modelCatalog.value = modelCatalog.value.map(model => ({
+    ...model,
+    customer_modalities: [
+      ...(model.modalities?.includes('image') && imageSet.has(model.id) ? ['image'] : []),
+      ...(model.modalities?.includes('video') && videoSet.has(model.id) ? ['video'] : []),
+      ...(model.modalities?.includes('chat') && model.customer_modalities?.includes('chat') ? ['chat'] : [])
+    ],
+    enabled: (model.modalities?.includes('image') && imageSet.has(model.id)) ||
+      (model.modalities?.includes('video') && videoSet.has(model.id)) ||
+      (model.modalities?.includes('chat') && model.customer_modalities?.includes('chat'))
+  }))
+}
+
 async function saveSettings() {
   saving.value = true
   try {
+    applyEnabledSelections()
+    await axios.put('/api/admin/models', { models: modelCatalog.value }, { headers: headers() })
     const payload = { ...settings }
     payload.clear_google_key = clearKeys.google
     payload.clear_volcengine_key = clearKeys.volcengine
@@ -175,16 +202,26 @@ onMounted(() => {
                 <a-form-item label="图片通道 API Key"><a-input-password v-model:value="settings.sub2api_image_api_key" :placeholder="secretsSet.sub2api_image_api_key ? '已配置，留空保持不变' : '填写图片通道 API Key'" /><a-checkbox v-if="secretsSet.sub2api_image_api_key" v-model:checked="clearKeys.sub2apiImage">清除图片通道密钥</a-checkbox></a-form-item>
                 <a-form-item label="图片模型">
                   <a-select v-model:value="settings.sub2api_image_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择图片模型">
-                    <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('image'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
+                    <a-select-option v-for="model in modelCatalog.filter(item => item.modalities?.includes('image'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
                   </a-select>
+                </a-form-item>
+                <a-form-item label="允许客户使用的图片模型">
+                  <a-checkbox-group v-model:value="enabledImageModels" class="model-checkboxes">
+                    <a-checkbox v-for="model in modelCatalog.filter(item => item.modalities?.includes('image'))" :key="model.id" :value="model.id">{{ model.name }} ({{ model.id }})</a-checkbox>
+                  </a-checkbox-group>
                 </a-form-item>
                 <a-form-item label="图片生成路径"><a-input v-model:value="settings.sub2api_image_endpoint" placeholder="/v1/images/generations" /></a-form-item>
                 <a-form-item label="视频通道 Base URL"><a-input v-model:value="settings.sub2api_video_base_url" placeholder="https://视频中转站域名" /></a-form-item>
                 <a-form-item label="视频通道 API Key"><a-input-password v-model:value="settings.sub2api_video_api_key" :placeholder="secretsSet.sub2api_video_api_key ? '已配置，留空保持不变' : '填写视频通道 API Key'" /><a-checkbox v-if="secretsSet.sub2api_video_api_key" v-model:checked="clearKeys.sub2apiVideo">清除视频通道密钥</a-checkbox></a-form-item>
                 <a-form-item label="视频模型">
                   <a-select v-model:value="settings.sub2api_video_model" allow-clear show-search option-filter-prop="label" placeholder="先同步模型，再选择视频模型">
-                    <a-select-option v-for="model in modelCatalog.filter(item => item.enabled && item.modalities?.includes('video'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
+                    <a-select-option v-for="model in modelCatalog.filter(item => item.modalities?.includes('video'))" :key="model.id" :value="model.id" :label="`${model.name} (${model.id})`">{{ model.name }} ({{ model.id }})</a-select-option>
                   </a-select>
+                </a-form-item>
+                <a-form-item label="允许客户使用的视频模型">
+                  <a-checkbox-group v-model:value="enabledVideoModels" class="model-checkboxes">
+                    <a-checkbox v-for="model in modelCatalog.filter(item => item.modalities?.includes('video'))" :key="model.id" :value="model.id">{{ model.name }} ({{ model.id }})</a-checkbox>
+                  </a-checkbox-group>
                 </a-form-item>
                 <a-form-item label="创建视频任务路径"><a-input v-model:value="settings.sub2api_video_endpoint" placeholder="/v1/videos" /></a-form-item>
                 <a-form-item label="查询视频状态路径"><a-input v-model:value="settings.sub2api_video_status_endpoint" placeholder="/v1/videos/{id}" /></a-form-item>
@@ -275,4 +312,5 @@ onMounted(() => {
 .settings-form { padding: 12px 4px 24px; }
 .settings-form h3 { margin: 16px 0; font-size: 16px; }
 .site-form { max-width: 820px; }
+.model-checkboxes { display: grid; gap: 8px; }
 </style>

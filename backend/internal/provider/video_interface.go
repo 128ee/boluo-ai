@@ -105,7 +105,7 @@ func GetVideoProviderForModel(modelID string) VideoProvider {
 	providerName := GetProviderByModel(modelID)
 	if providerName == "" {
 		for _, model := range config.GetModelCatalog() {
-			if model.ID == modelID && model.Provider == "sub2api" && model.Enabled && contains(model.Modalities, "video") {
+			if model.ID == modelID && model.Provider == "sub2api" && model.IsEnabledFor("video") {
 				return &Sub2APIVideoProvider{model: modelID}
 			}
 		}
@@ -118,6 +118,15 @@ func GetVideoProviderForModel(modelID string) VideoProvider {
 
 // GetAllVideoModels 获取所有可用模型
 func GetAllVideoModels() []VideoModel {
+	configured := make([]VideoModel, 0)
+	for _, model := range config.GetModelCatalog() {
+		if model.IsEnabledFor("video") && model.Provider == "sub2api" {
+			configured = append(configured, VideoModel{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态视频模型"})
+		}
+	}
+	if config.IsSub2APIEnabled() {
+		return configured
+	}
 	var models []VideoModel
 	seen := make(map[string]bool)
 	for _, provider := range videoProviderRegistry {
@@ -132,7 +141,7 @@ func GetAllVideoModels() []VideoModel {
 		}
 	}
 	for _, model := range config.GetModelCatalog() {
-		if !model.Enabled || model.Provider != "sub2api" || !contains(model.Modalities, "video") || seen[model.ID] {
+		if !model.IsEnabledFor("video") || model.Provider != "sub2api" || seen[model.ID] {
 			continue
 		}
 		models = append(models, VideoModel{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态视频模型"})

@@ -66,11 +66,12 @@ type MultiImageResult struct {
 
 // ModelInfo 模型信息（用于前端展示）
 type ModelInfo struct {
-	ID          string `json:"id"`          // 模型唯一标识
-	Name        string `json:"name"`        // 模型显示名称
-	Provider    string `json:"provider"`    // 提供商: gemini, volcengine
-	Description string `json:"description"` // 模型描述
-	Available   bool   `json:"available"`   // 是否可用
+	ID          string   `json:"id"`          // 模型唯一标识
+	Name        string   `json:"name"`        // 模型显示名称
+	Provider    string   `json:"provider"`    // 提供商: gemini, volcengine
+	Description string   `json:"description"` // 模型描述
+	Available   bool     `json:"available"`   // 是否可用
+	Modalities  []string `json:"modalities"`  // 支持的用途
 }
 
 // 已注册的模型
@@ -90,7 +91,7 @@ func Get(id string) (ImageGenerator, error) {
 		return g, nil
 	}
 	for _, model := range config.GetModelCatalog() {
-		if model.ID == id && model.Provider == "sub2api" && model.Enabled && contains(model.Modalities, "image") {
+		if model.ID == id && model.Provider == "sub2api" && model.IsEnabledFor("image") {
 			return &Sub2APIImageProvider{model: id}, nil
 		}
 	}
@@ -104,6 +105,11 @@ func GetDefault() (ImageGenerator, error) {
 	for _, id := range priority {
 		if g, ok := models[id]; ok && g.IsAvailable() {
 			return g, nil
+		}
+	}
+	for _, model := range config.GetModelCatalog() {
+		if model.IsEnabledFor("image") && model.Provider == "sub2api" {
+			return &Sub2APIImageProvider{model: model.ID}, nil
 		}
 	}
 	return nil, fmt.Errorf("没有可用的图像生成模型")
@@ -121,6 +127,25 @@ var modelOrder = []string{
 func ListAvailable() []ModelInfo {
 	var result []ModelInfo
 	seen := make(map[string]bool)
+	configuredImages := make(map[string]bool)
+	for _, model := range config.GetModelCatalog() {
+		if model.IsEnabledFor("image") && model.Provider == "sub2api" {
+			configuredImages[model.ID] = true
+		}
+	}
+	// Once the administrator has enabled Sub2API image models, that catalog is
+	// authoritative. This prevents built-in models that are not available from
+	// leaking into the customer selector.
+	if config.IsSub2APIEnabled() {
+		for _, model := range config.GetModelCatalog() {
+			if !configuredImages[model.ID] {
+				continue
+			}
+			available := config.IsSub2APIEnabled() && config.GetSub2APIImageBaseURL() != "" && config.GetSub2APIImageKey() != ""
+			result = append(result, ModelInfo{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态图片模型", Available: available, Modalities: model.Modalities})
+		}
+		return result
+	}
 	// 按指定顺序添加
 	for _, id := range modelOrder {
 		if g, ok := models[id]; ok {
@@ -130,6 +155,7 @@ func ListAvailable() []ModelInfo {
 				Provider:    g.Provider(),
 				Description: "",
 				Available:   g.IsAvailable(),
+				Modalities:  []string{"image"},
 			})
 			seen[id] = true
 		}
@@ -145,14 +171,15 @@ func ListAvailable() []ModelInfo {
 			Provider:    g.Provider(),
 			Description: "",
 			Available:   g.IsAvailable(),
+			Modalities:  []string{"image"},
 		})
 	}
 	for _, model := range config.GetModelCatalog() {
-		if !model.Enabled || model.Provider != "sub2api" || !contains(model.Modalities, "image") || seen[model.ID] {
+		if !model.IsEnabledFor("image") || model.Provider != "sub2api" || seen[model.ID] {
 			continue
 		}
 		available := config.IsSub2APIEnabled() && config.GetSub2APIImageBaseURL() != "" && config.GetSub2APIImageKey() != ""
-		result = append(result, ModelInfo{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态图片模型", Available: available})
+		result = append(result, ModelInfo{ID: model.ID, Name: model.Name, Provider: model.Provider, Description: "Sub2API 动态图片模型", Available: available, Modalities: model.Modalities})
 	}
 	return result
 }

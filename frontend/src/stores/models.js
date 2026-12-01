@@ -11,7 +11,7 @@ export const useModelsStore = defineStore('models', () => {
 
   // Getters
   const imageModels = computed(() => {
-    return models.value.filter(m => m.available !== false && (m.id.includes('image') || m.id.includes('seedream')))
+    return models.value.filter(m => m.available !== false && (m.modalities?.includes('image') || m.id.includes('image') || m.id.includes('seedream')))
   })
 
   const availableModels = computed(() => {

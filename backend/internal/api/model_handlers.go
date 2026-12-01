@@ -15,11 +15,12 @@ func GetModels(c *gin.Context) {
 
 	// 补充模型显示名称（优先使用 ModelDisplayNames 中定义的友好名称）
 	type ModelResponse struct {
-		ID          string `json:"id"`
-		Name        string `json:"name"`
-		Provider    string `json:"provider"`
-		Description string `json:"description"`
-		Available   bool   `json:"available"`
+		ID          string   `json:"id"`
+		Name        string   `json:"name"`
+		Provider    string   `json:"provider"`
+		Description string   `json:"description"`
+		Available   bool     `json:"available"`
+		Modalities  []string `json:"modalities"`
 	}
 
 	result := make([]ModelResponse, 0, len(models))
@@ -36,6 +37,7 @@ func GetModels(c *gin.Context) {
 			Provider:    m.Provider,
 			Description: m.Description,
 			Available:   m.Available,
+			Modalities:  m.Modalities,
 		})
 	}
 

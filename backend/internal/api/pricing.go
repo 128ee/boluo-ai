@@ -110,7 +110,7 @@ func configuredImagePricing() map[string]map[string]int {
 		}
 	}
 	for _, model := range config.GetModelCatalog() {
-		if model.Enabled && model.Provider == "sub2api" && containsString(model.Modalities, "image") && len(model.ImagePrices) > 0 {
+		if model.IsEnabledFor("image") && model.Provider == "sub2api" && len(model.ImagePrices) > 0 {
 			pricing[model.ID] = model.ImagePrices
 		}
 	}
@@ -119,7 +119,9 @@ func configuredImagePricing() map[string]map[string]int {
 
 func containsString(values []string, value string) bool {
 	for _, item := range values {
-		if item == value { return true }
+		if item == value {
+			return true
+		}
 	}
 	return false
 }
@@ -166,7 +168,7 @@ func GetPricing(c *gin.Context) {
 	}
 	imageItems := pricing["image"].([]gin.H)
 	for _, model := range config.GetModelCatalog() {
-		if model.Enabled && model.Provider == "sub2api" && containsString(model.Modalities, "image") {
+		if model.IsEnabledFor("image") && model.Provider == "sub2api" {
 			imageItems = append(imageItems, gin.H{"model": model.ID, "model_name": model.Name, "description": "Sub2API 动态图片模型", "prices": imagePricingItems(model.ID)})
 		}
 	}

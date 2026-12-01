@@ -65,6 +65,7 @@ async function saveModels() {
   try {
     const payload = models.value.map(({ imagePrices, extraImagePrices, ...model }) => ({
       ...model,
+      customer_modalities: model.enabled ? model.modalities : [],
       image_prices: model.modalities.includes('image') ? {
         ...parseExtraImagePrices(extraImagePrices || ''),
         ...Object.fromEntries(['1K', '2K', '4K']

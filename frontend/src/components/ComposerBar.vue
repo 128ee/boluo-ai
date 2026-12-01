@@ -146,7 +146,7 @@ const imageModelOptions = computed(() => modelsStore.imageModels.map(model => ({
 const imageSizeOptions = computed(() => pricingStore.getImageSizeOptions(selectedModel.value))
 
 // --- Video params ---
-const videoModel = ref('doubao-seedance-1-5-pro-251215')
+const videoModel = ref('')
 const videoResolution = ref('720p')
 const videoRatio = ref('16:9')
 const videoDuration = ref(5)
@@ -208,10 +208,7 @@ const videoDurationOptions = computed(() => {
 })
 
 // 视频模型下拉选项
-const fallbackVideoModelOptions = [
-  { key: 'doubao-seedance-1-5-pro-251215', label: 'Seedance-1.5', icon: '/images/jmlogo.png' },
-  { key: 'veo-3.1-generate-preview', label: 'Veo 3.1', emoji: '✦' },
-]
+const fallbackVideoModelOptions = []
 const videoModelOptions = ref(fallbackVideoModelOptions)
 axios.get('/api/video-models').then(({ data }) => {
   const models = (data.models || []).map(model => ({

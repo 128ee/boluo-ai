@@ -30,6 +30,7 @@ func SyncModelCatalog(c *gin.Context) {
 			models[i].Name = saved.Name
 			models[i].Modalities = saved.Modalities
 			models[i].Enabled = saved.Enabled
+			models[i].CustomerModalities = saved.CustomerModalities
 			models[i].ImagePrices = saved.ImagePrices
 			models[i].VideoCreditsPerSec = saved.VideoCreditsPerSec
 			models[i].ChatInputPer1K = saved.ChatInputPer1K
